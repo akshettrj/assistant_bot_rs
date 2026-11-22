@@ -109,17 +109,18 @@ testable against a fake device (below).
 
 From kongo09's `PhilipsAC0950` and tinkerologie's `_CONFIG_AC0950`, matched
 against a status dump from an AC0950/60 (firmware 0.3.3, Wi-Fi
-`AWS_Philips_AIR_Combo@86`):
+`AWS_Philips_AIR_Combo@86`), then checked with `air watch` while pressing
+its buttons (✓):
 
 | Key      | Meaning                         | Values                                       | Dump |
 | -------- | ------------------------------- | -------------------------------------------- | ---- |
-| `D03102` | power                           | 1 on, 0 off                                  | 1    |
-| `D0310C` | preset                          | 0 auto, 17 sleep, 19 medium, 18 turbo        | 0    |
-| `D0310D` | fan speed (in auto, it seems)   | read only (see the spike)                    | 3    |
+| `D03102` | power ✓                         | 1 on, 0 off                                  | 1    |
+| `D0310C` | preset ✓                        | 0 auto, 17 sleep, 19 medium, 18 turbo        | 0    |
+| `D0310D` | fan speed ✓, set by the device  | 0 off, 1 low, 2 medium, 18 turbo; in auto it follows the air (1 or 2) | 3 |
 | `D03103` | child lock                      | 1 on, 0 off                                  | 0    |
 | `D03130` | beep                            | 100 on, 0 off                                | 100  |
-| `D03105` | display light                   | 123 on, 115 dim, 101 auto, 0 off             | 123  |
-| `D03110` | timer                           | 0 off, 2–13 for 1–12 h                       | 0    |
+| `D03105` | display light ✓ (`D03104` mirrors it) | 123 on, 115 dim, 0 off (the button cycles them); 101 auto per kongo09, not offered until seen | 123 |
+| `D03110` | timer ✓                         | 0 off, 2–13 for 1–12 h (3 gave 120 min)      | 0    |
 | `D03211` | timer remaining, minutes        | read only                                    | 0    |
 | `D0312A` | index on the display            | 0 allergen, 1 PM2.5, 2 gas                   | 1    |
 | `D03221` | PM2.5, µg/m³                    | read only                                    | 225  |
@@ -142,9 +143,13 @@ contact (`AC0950`, `AC0951` → `ac0950`). New models are new maps, with no
 driver changes.
 
 **Writing a preset**: tinkerologie writes `D03102` and `D0310C` only; kongo09
-also writes `D0310D`, and expects `D0310D = 1` in auto, which the dump
-contradicts (3). The first version writes `D03102` + `D0310C` and decodes
-the preset from `D0310C` alone; the spike checks it.
+also writes `D0310D`. The buttons showed `D0310D` is the fan speed the
+purifier picks itself (in auto it rose from 1 to 2 with the PM2.5), so the
+key map writes `D03102` + `D0310C` and reads the preset from `D0310C`
+alone. Writes from the bot are first tried in phase 4.
+
+**Pushes are frequent**: while the PM2.5 moves, the purifier reports about
+once a second, so posted panels must be throttled (see Live panels).
 
 ## Using it
 

@@ -2,12 +2,17 @@
 //! `docs/plans/purifier.md`.
 //!
 //! Layers so far:
+//! - [`model`] — device-agnostic state, changes and capabilities;
+//! - [`keymap`] — what each model's keys mean;
 //! - [`philips`] — the local encrypted CoAP protocol;
 //! - [`settings`] — `[modules.purifier]`.
 //!
-//! The `/air` command comes next; for now the `air raw` and `air watch` CLI
-//! commands show what a purifier reports, to map its keys.
+//! The `/air` command comes next; for now the CLI's `air status` shows a
+//! purifier's state, and `air raw` and `air watch` what it reports, to map
+//! its keys.
 
+pub mod keymap;
+pub mod model;
 pub mod philips;
 pub mod settings;
 
@@ -18,6 +23,9 @@ use self::{
     philips::Reported,
     settings::{PurifierSettings, RUNTIME_SETTINGS},
 };
+
+/// Keys that change on nearly every report, hidden by `air watch`.
+const NOISY_KEYS: &[&str] = &["Runtime", "free_memory", "rssi"];
 use crate::{
     access::AccessPolicy,
     context::AppContext,
@@ -58,6 +66,30 @@ fn current_settings(ctx: &AppContext) -> PurifierSettings {
         .unwrap_or_default()
 }
 
+/// The state of `purifier`, decoded (the `air status` CLI command).
+pub async fn status_once(ctx: &AppContext, purifier: Option<&str>) -> Result<String, String> {
+    let settings = current_settings(ctx);
+    let (name, config) = settings.device(purifier)?;
+    let reported = philips::connect(&config.address)
+        .status()
+        .await
+        .map_err(|error| error.to_string())?;
+    let keymap = keymap::resolve(config.model.as_deref(), &reported)?;
+    let state = keymap.decode(&reported)?;
+
+    let info = &state.info;
+    let about: Vec<&str> = [info.model.as_deref(), info.firmware.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    Ok(format!(
+        "{name} ({}, key map {}):\n{}",
+        about.join(", firmware "),
+        keymap.id,
+        state.describe()
+    ))
+}
+
 /// The keys `purifier` reports (the `air raw` CLI command), to map new
 /// models and firmware.
 pub async fn raw_once(ctx: &AppContext, purifier: Option<&str>) -> Result<String, String> {
@@ -71,8 +103,8 @@ pub async fn raw_once(ctx: &AppContext, purifier: Option<&str>) -> Result<String
 }
 
 /// Prints what `purifier` reports until interrupted (the `air watch` CLI
-/// command): the whole state, then each change, so that pressing a button
-/// on the purifier shows its key.
+/// command): the whole state, then each change (but the [`NOISY_KEYS`]), so
+/// that pressing a button on the purifier shows its key.
 pub async fn watch_once(ctx: &AppContext, purifier: Option<&str>) -> Result<(), String> {
     let settings = current_settings(ctx);
     let (name, config) = settings.device(purifier)?;
@@ -101,7 +133,9 @@ pub async fn watch_once(ctx: &AppContext, purifier: Option<&str>) -> Result<(), 
 fn changes(before: &Reported, after: &Reported) -> Vec<String> {
     after
         .iter()
-        .filter(|(key, value)| before.get(*key) != Some(value))
+        .filter(|(key, value)| {
+            !NOISY_KEYS.contains(&key.as_str()) && before.get(*key) != Some(value)
+        })
         .map(|(key, value)| match before.get(key) {
             Some(old) => format!("{key}: {old} → {value}"),
             None => format!("{key}: {value}"),
@@ -125,5 +159,9 @@ mod tests {
         let after = reported(json!({"D03102": 1, "D0310C": 18, "D03221": 12, "D03103": 1}));
         assert_eq!(changes(&before, &after), ["D0310C: 0 → 18", "D03103: 1"]);
         assert!(changes(&after, &after).is_empty());
+
+        let noisy = reported(json!({"Runtime": 1, "rssi": -50, "free_memory": 9}));
+        let quieter = reported(json!({"Runtime": 2, "rssi": -55, "free_memory": 8}));
+        assert!(changes(&noisy, &quieter).is_empty());
     }
 }

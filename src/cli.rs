@@ -43,15 +43,18 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Look at the air purifiers: `air raw [purifier]` prints the keys a
-    /// purifier reports, `air watch [purifier]` its changes until
-    /// interrupted (press its buttons to see which key each one changes).
+    /// Look at the air purifiers: `air status [purifier]` prints a
+    /// purifier's state, `air raw [purifier]` the keys it reports, `air watch
+    /// [purifier]` their changes until interrupted (press its buttons to see
+    /// which key each one changes).
     #[command(subcommand)]
     Air(AirCommand),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Subcommand)]
 pub enum AirCommand {
+    /// Print a purifier's state.
+    Status { purifier: Option<String> },
     /// Print the keys a purifier reports.
     Raw { purifier: Option<String> },
     /// Print a purifier's changes until interrupted.
@@ -126,6 +129,10 @@ mod tests {
         assert_eq!(
             parse(&["air", "raw"]).command,
             Some(Command::Air(AirCommand::Raw { purifier: None }))
+        );
+        assert_eq!(
+            parse(&["air", "status"]).command,
+            Some(Command::Air(AirCommand::Status { purifier: None }))
         );
         assert_eq!(
             parse(&["air", "watch", "bedroom"]).command,

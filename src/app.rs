@@ -70,6 +70,13 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Air(command) => {
             let ctx = cli_context(&config, source, registry).await?;
             match command {
+                AirCommand::Status { purifier } => {
+                    let status = modules::purifier::status_once(&ctx, purifier.as_deref())
+                        .await
+                        .map_err(|error| anyhow::anyhow!(error))?;
+                    println!("{status}");
+                    Ok(())
+                }
                 AirCommand::Raw { purifier } => {
                     let raw = modules::purifier::raw_once(&ctx, purifier.as_deref())
                         .await

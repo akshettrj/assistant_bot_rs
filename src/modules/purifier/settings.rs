@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::keymap;
 use crate::{
     devices::validate_name,
     settings::{
@@ -11,9 +12,6 @@ use crate::{
         kind::{Choices, Kind},
     },
 };
-
-/// The key maps the module knows (see the plan's AC0950 table).
-pub const MODELS: &[&str] = &["ac0950"];
 
 pub const RUNTIME_SETTINGS: &[RuntimeSetting] = &[RuntimeSetting::new(
     "default",
@@ -73,7 +71,8 @@ impl PurifierSettings {
 pub struct DeviceConfig {
     /// The IP address or host name; a DHCP reservation keeps it stable.
     pub address: String,
-    /// The key map (one of [`MODELS`]); detected from the model if unset.
+    /// The key map (one of [`keymap::KEY_MAPS`]); detected from the model the
+    /// purifier reports if unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
@@ -95,11 +94,11 @@ impl TryFrom<RawPurifierSettings> for PurifierSettings {
                 return Err(format!("purifier `{name}` needs an `address`"));
             }
             if let Some(model) = &device.model
-                && !MODELS.contains(&model.as_str())
+                && keymap::named(model).is_none()
             {
                 return Err(format!(
                     "purifier `{name}`: unknown model `{model}` (expected one of {})",
-                    MODELS.join(", ")
+                    keymap::ids()
                 ));
             }
         }
