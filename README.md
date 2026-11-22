@@ -477,6 +477,16 @@ The result comes back as a file (Telegram doesn't compress those), captioned
 with what changed and the command that does it again:
 `1.8 MB → 214 KB (−88%) · 1080×1080 WebP q80`.
 
+**The panel.** Send an image to the bot in a private chat, or reply to one with
+`/img` alone (in a group too), for a panel of buttons: 🔄 rotate, ↔️ mirror,
+↕️ flip, ✂️ crop (ratios, smart, trim), 📐 resize, 🖼 format, 🗜 quality or a
+size to fit in, and 🏷 metadata. ⌨️ buttons take typed values (a crop like
+`800x600+120+40`, or every step at once). The panel shows the steps as the
+`/img` command they make and what the result will be; ✅ Apply sends it, and
+the panel stays to try again. Under every result, 🎛 Keep working on it opens a
+panel on the result. Only whoever opened a panel (and the owner) may press its
+buttons, and panels work for 48 hours, restarts included.
+
 - Formats: JPEG, PNG, WebP, GIF, AVIF, HEIC, JPEG XL, TIFF and SVG in; JPEG,
   PNG, WebP, AVIF, JPEG XL and GIF out. The input's format is kept unless
   another is asked (HEIC becomes JPEG). Animated GIFs and WebPs stay animated

@@ -16,6 +16,7 @@ use std::{
 };
 
 use futures::future::BoxFuture;
+use serde::{Deserialize, Serialize};
 
 use super::{
     format::ImageFormat,
@@ -29,7 +30,7 @@ use crate::modules::media::{
 };
 
 /// What an image is, from its header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Probe {
     pub format: ImageFormat,
     /// Its size as shown, with its EXIF orientation applied (a frame's, for

@@ -7,5 +7,6 @@ pub mod engine;
 pub mod format;
 pub mod geometry;
 pub mod grammar;
+pub mod panel;
 pub mod recipe;
 pub mod search;

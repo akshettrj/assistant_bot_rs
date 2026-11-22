@@ -4,33 +4,44 @@
 //!
 //! The work is done by external programs, run sandboxed by [`tool`]; what
 //! they do is decided in Rust beforehand ([`image::recipe`],
-//! [`image::geometry`]). [`service`] processes files without Telegram, and
-//! [`telegram`] handles the updates.
+//! [`image::geometry`]). [`service`] processes files without Telegram,
+//! [`session`] keeps the panels' state, and [`telegram`] handles the updates.
 
 pub mod cache;
 pub mod image;
 pub mod kind;
 pub mod service;
+pub mod session;
 pub mod settings;
 mod telegram;
 pub mod tool;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
+use chrono::Utc;
+use futures::future::BoxFuture;
 use teloxide::{prelude::*, utils::command::BotCommands};
 
 use self::{
-    image::engine::{ImageEngine, Vips},
+    image::{
+        engine::{ImageEngine, Vips},
+        panel::CALLBACK_PREFIX,
+    },
     service::MediaState,
     settings::{MediaSettings, RUNTIME_SETTINGS},
 };
 use crate::{
     access::AccessPolicy,
+    bot::AssistantBot,
+    context::AppContext,
     modules::{Module, ModuleInfo, UpdateHandler},
     settings::ModuleSettings,
 };
 
 pub const ID: &str = "media";
+
+/// How often expired panels are forgotten.
+const PURGE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 #[derive(BotCommands, Clone, Debug, PartialEq, Eq)]
 #[command(rename_rule = "lowercase")]
@@ -84,12 +95,54 @@ impl Module for MediaModule {
         Some(ModuleSettings::of::<MediaSettings>(RUNTIME_SETTINGS))
     }
 
+    fn background(
+        &self,
+        _bot: AssistantBot,
+        ctx: Arc<AppContext>,
+    ) -> Option<BoxFuture<'static, ()>> {
+        Some(Box::pin(async move {
+            let mut interval = tokio::time::interval(PURGE_INTERVAL);
+            loop {
+                interval.tick().await;
+                match session::purge(&ctx.db, Utc::now()).await {
+                    Ok(0) => {}
+                    Ok(purged) => tracing::debug!(purged, "forgot expired media panels"),
+                    Err(error) => tracing::warn!(%error, "failed to forget expired media panels"),
+                }
+            }
+        }))
+    }
+
     fn handler(&self) -> UpdateHandler {
         let state = Arc::clone(&self.state);
-        dptree::entry().map(move || Arc::clone(&state)).branch(
-            Update::filter_message()
-                .filter_command::<Command>()
-                .endpoint(telegram::handle_command),
-        )
+        dptree::entry()
+            .map(move || Arc::clone(&state))
+            .branch(
+                Update::filter_message()
+                    .filter_map(|msg: Message, ctx: Arc<AppContext>| {
+                        ctx.prompts.answer::<telegram::MediaInput>(ID, &msg)
+                    })
+                    .endpoint(telegram::handle_input),
+            )
+            .branch(
+                Update::filter_message()
+                    .filter_command::<Command>()
+                    .endpoint(telegram::handle_command),
+            )
+            .branch(
+                Update::filter_callback_query()
+                    .filter(|query: CallbackQuery| {
+                        query
+                            .data
+                            .as_deref()
+                            .is_some_and(|data| data.starts_with(CALLBACK_PREFIX))
+                    })
+                    .endpoint(telegram::handle_button),
+            )
+            .branch(
+                Update::filter_message()
+                    .filter_map(telegram::private_image)
+                    .endpoint(telegram::handle_private_image),
+            )
     }
 }

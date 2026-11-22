@@ -1,27 +1,32 @@
-//! The updates: `/img <steps>` in reply to an image (or as its caption)
-//! renders it and sends the result back as a document, which Telegram
-//! doesn't compress again.
+//! The updates. `/img <steps>` in reply to an image (or as its caption)
+//! renders it right away; `/img` alone, or an image sent in a private chat,
+//! opens a [`panel`]. Results go back as documents, which Telegram doesn't
+//! compress again.
 
-use std::sync::Arc;
+mod panel;
+
+use std::{path::PathBuf, sync::Arc};
 
 use teloxide::{
     net::Download,
     prelude::*,
     types::{
-        ChatAction, Document, ExternalReplyInfoKind, FileMeta, InputFile, MessageKind, ParseMode,
-        PhotoSize, ReplyParameters,
+        ChatAction, Document, ExternalReplyInfoKind, FileId, InputFile, Me, MessageId, MessageKind,
+        ParseMode, PhotoSize, ReplyParameters,
     },
     utils::html::{bold, code_inline, escape},
 };
 
+pub use self::panel::{MediaInput, handle_button, handle_input};
 use super::{
     Command, ID,
     image::{
         engine::{Probe, Rendered},
         grammar,
+        panel::{human_bytes, result_keyboard},
         recipe::Recipe,
     },
-    service::MediaState,
+    service::{Finished, MediaState},
     settings::MediaSettings,
 };
 use crate::{
@@ -29,14 +34,21 @@ use crate::{
 };
 
 /// The largest file a bot may download from Telegram's own Bot API server.
-const MAX_DOWNLOAD: u32 = 20 * 1024 * 1024;
+const MAX_DOWNLOAD: u64 = 20 * 1024 * 1024;
 /// The largest file it may send.
 const MAX_UPLOAD: u64 = 50 * 1024 * 1024;
 
-/// A file someone sent, to work on.
+/// The extensions of image files sent with a vague MIME type.
+const IMAGE_EXTENSIONS: [&str; 11] = [
+    "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "avif", "jxl", "tif", "tiff",
+];
+
+/// A Telegram file to work on.
 #[derive(Clone, Debug)]
 struct Source {
-    file: FileMeta,
+    id: FileId,
+    unique_id: String,
+    size: u64,
     name: Option<String>,
     /// Sent as a photo, which Telegram compressed.
     compressed: bool,
@@ -54,6 +66,41 @@ pub async fn handle_command(
     }
 }
 
+/// An image sent in a private chat, which gets a panel, unless its caption
+/// is a command (another module's, routed after this one).
+pub fn private_image(msg: Message, me: Me) -> Option<Message> {
+    let user = msg.from.as_ref()?;
+    let command = msg
+        .caption()
+        .is_some_and(|caption| caption.starts_with('/'));
+    if !msg.chat.is_private() || user.is_bot || user.id == me.id || command {
+        return None;
+    }
+    let is_image = msg.photo().is_some()
+        || msg.document().is_some_and(|document| {
+            let mime = document.mime_type.as_ref();
+            mime.is_some_and(|mime| mime.type_() == "image")
+                || document.file_name.as_deref().is_some_and(|name| {
+                    name.rsplit_once('.').is_some_and(|(_, extension)| {
+                        IMAGE_EXTENSIONS.contains(&extension.to_lowercase().as_str())
+                    })
+                })
+        });
+    is_image.then_some(msg)
+}
+
+pub async fn handle_private_image(
+    bot: AssistantBot,
+    msg: Message,
+    ctx: Arc<AppContext>,
+    state: Arc<MediaState>,
+) -> HandlerResult {
+    let (Some(source), Some(user)) = (own_source(&msg), msg.from.as_ref()) else {
+        return Ok(());
+    };
+    panel::open(&bot, &ctx, &state, &msg, source, user.id).await
+}
+
 fn current_settings(ctx: &AppContext) -> MediaSettings {
     ctx.settings
         .current()
@@ -69,10 +116,13 @@ async fn img(
     ctx: &AppContext,
     state: &MediaState,
 ) -> HandlerResult {
-    let source = source_to_use(msg);
-    let (Some(source), false) = (source, args.is_empty() || args == "help") else {
+    let (Some(source), Some(user), false) = (source_to_use(msg), msg.from.as_ref(), args == "help")
+    else {
         return reply(bot, msg, usage()).await;
     };
+    if args.is_empty() {
+        return panel::open(bot, ctx, state, msg, source, user.id).await;
+    }
     let recipe = match grammar::parse(args) {
         Ok(recipe) => recipe,
         Err(error) => {
@@ -84,32 +134,12 @@ async fn img(
             return reply(bot, msg, text).await;
         }
     };
-    if source.file.size > MAX_DOWNLOAD {
-        let text = "❌ That file is too big: bots can download files up to 20 MB.";
-        return reply(bot, msg, text.to_string()).await;
-    }
 
     let settings = current_settings(ctx);
-    if let Err(error) = bot
-        .send_chat_action(msg.chat.id, ChatAction::UploadDocument)
-        .await
-    {
-        tracing::debug!(%error, "couldn't show the upload action");
-    }
-    let cache = state.cache(&settings)?;
-    let fetched = cache
-        .get_or_fetch(&source.file.unique_id.0, settings.cache_bytes(), || {
-            download(bot, &source.file)
-        })
-        .await;
-    let input = match fetched {
+    let input = match fetch(bot, state, &settings, msg.chat.id, &source).await {
         Ok(input) => input,
-        Err(error) => {
-            tracing::warn!(%error, "couldn't download a file");
-            return reply(bot, msg, "❌ I couldn't download the file.".to_string()).await;
-        }
+        Err(problem) => return reply(bot, msg, problem).await,
     };
-
     let finished = match state.render_image(&settings, &input, &recipe).await {
         Ok(finished) => finished,
         Err(error) => {
@@ -117,44 +147,96 @@ async fn img(
             return reply(bot, msg, format!("❌ {}", escape(&error.to_string()))).await;
         }
     };
-    let rendered = &finished.rendered;
-    if rendered.bytes > MAX_UPLOAD {
-        let text = "❌ The result is over 50 MB, more than bots may send: make it smaller.";
-        return reply(bot, msg, text.to_string()).await;
-    }
-
-    let name = file_name(source.name.as_deref(), rendered);
-    bot.send_document(msg.chat.id, InputFile::file(&rendered.path).file_name(name))
-        .caption(caption(
-            &finished.probe,
-            rendered,
-            &recipe,
-            source.compressed,
-        ))
-        .parse_mode(ParseMode::Html)
-        .reply_parameters(ReplyParameters::new(msg.id).allow_sending_without_reply())
-        .await?;
-    Ok(())
+    deliver(bot, msg.chat.id, msg.id, &source, &finished, &recipe).await
 }
 
-async fn download(bot: &AssistantBot, file: &FileMeta) -> anyhow::Result<Vec<u8>> {
-    let file = bot.get_file(file.id.clone()).await?;
+/// The file of `source`, downloaded (or cached), showing that the bot is at
+/// work in `chat`; else what to tell the user.
+async fn fetch(
+    bot: &AssistantBot,
+    state: &MediaState,
+    settings: &MediaSettings,
+    chat: ChatId,
+    source: &Source,
+) -> Result<PathBuf, String> {
+    if source.size > MAX_DOWNLOAD {
+        return Err("❌ That file is too big: bots can download files up to 20 MB.".into());
+    }
+    if let Err(error) = bot.send_chat_action(chat, ChatAction::UploadDocument).await {
+        tracing::debug!(%error, "couldn't show the upload action");
+    }
+    let cache = state.cache(settings).map_err(|error| {
+        tracing::warn!(%error, "couldn't open the media cache");
+        "❌ I couldn't store the file: see the logs.".to_string()
+    })?;
+    cache
+        .get_or_fetch(&source.unique_id, settings.cache_bytes(), || {
+            download(bot, &source.id)
+        })
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "couldn't download a file");
+            "❌ I couldn't download the file.".to_string()
+        })
+}
+
+async fn download(bot: &AssistantBot, id: &FileId) -> anyhow::Result<Vec<u8>> {
+    let file = bot.get_file(id.clone()).await?;
     let mut data = Vec::new();
     bot.download_file(&file.path, &mut data).await?;
     Ok(data)
 }
 
-async fn reply(bot: &AssistantBot, msg: &Message, html: String) -> HandlerResult {
-    bot.send_message(msg.chat.id, html)
+/// Sends a rendered image to `chat`, in reply to `reply_to`.
+async fn deliver(
+    bot: &AssistantBot,
+    chat: ChatId,
+    reply_to: MessageId,
+    source: &Source,
+    finished: &Finished,
+    recipe: &Recipe,
+) -> HandlerResult {
+    let rendered = &finished.rendered;
+    if rendered.bytes > MAX_UPLOAD {
+        let text = "❌ The result is over 50 MB, more than bots may send: make it smaller.";
+        return send(bot, chat, reply_to, text.to_string()).await;
+    }
+    let name = file_name(source.name.as_deref(), rendered);
+    bot.send_document(chat, InputFile::file(&rendered.path).file_name(name))
+        .caption(caption(
+            &finished.probe,
+            rendered,
+            recipe,
+            source.compressed,
+        ))
         .parse_mode(ParseMode::Html)
-        .reply_parameters(ReplyParameters::new(msg.id).allow_sending_without_reply())
+        .reply_markup(result_keyboard())
+        .reply_parameters(ReplyParameters::new(reply_to).allow_sending_without_reply())
+        .await?;
+    Ok(())
+}
+
+async fn reply(bot: &AssistantBot, msg: &Message, html: String) -> HandlerResult {
+    send(bot, msg.chat.id, msg.id, html).await
+}
+
+async fn send(
+    bot: &AssistantBot,
+    chat: ChatId,
+    reply_to: MessageId,
+    html: String,
+) -> HandlerResult {
+    bot.send_message(chat, html)
+        .parse_mode(ParseMode::Html)
+        .reply_parameters(ReplyParameters::new(reply_to).allow_sending_without_reply())
         .await?;
     Ok(())
 }
 
 fn usage() -> String {
     format!(
-        "{} in reply to an image, or as its caption, with what to do:\n{}\n\ne.g. {}",
+        "{} in reply to an image, or as its caption: alone for a panel of buttons, or with what \
+         to do:\n{}\n\ne.g. {}",
         bold("/img"),
         escape(grammar::STEPS),
         code_inline("/img crop 1:1 smart 1080 webp q80"),
@@ -164,11 +246,11 @@ fn usage() -> String {
 /// The file `msg` is about: its own, else the one it replies to (here, or
 /// quoted from another chat).
 fn source_to_use(msg: &Message) -> Option<Source> {
-    if let Some(source) = source(msg.photo(), msg.document()) {
+    if let Some(source) = own_source(msg) {
         return Some(source);
     }
     if let Some(replied) = msg.reply_to_message() {
-        return source(replied.photo(), replied.document());
+        return own_source(replied);
     }
     let MessageKind::Common(common) = &msg.kind else {
         return None;
@@ -180,22 +262,25 @@ fn source_to_use(msg: &Message) -> Option<Source> {
     }
 }
 
+fn own_source(msg: &Message) -> Option<Source> {
+    source(msg.photo(), msg.document())
+}
+
 /// A photo's largest size, or a file. What a file is, is found from its
 /// bytes once downloaded.
 fn source(sizes: Option<&[PhotoSize]>, document: Option<&Document>) -> Option<Source> {
-    if let Some(sizes) = sizes {
+    let (file, name, compressed) = match (sizes, document) {
         // The largest size comes last.
-        return Some(Source {
-            file: sizes.last()?.file.clone(),
-            name: None,
-            compressed: true,
-        });
-    }
-    let document = document?;
+        (Some(sizes), _) => (&sizes.last()?.file, None, true),
+        (None, Some(document)) => (&document.file, document.file_name.clone(), false),
+        (None, None) => return None,
+    };
     Some(Source {
-        file: document.file.clone(),
-        name: document.file_name.clone(),
-        compressed: false,
+        id: file.id.clone(),
+        unique_id: file.unique_id.0.clone(),
+        size: u64::from(file.size),
+        name,
+        compressed,
     })
 }
 
@@ -242,19 +327,6 @@ fn caption(probe: &Probe, rendered: &Rendered, recipe: &Recipe, compressed: bool
         );
     }
     lines.join("\n")
-}
-
-/// `900 B`, `214 KB`, `1.8 MB`.
-fn human_bytes(bytes: u64) -> String {
-    const KB: f64 = 1024.0;
-    let value = bytes as f64;
-    if value < KB {
-        format!("{bytes} B")
-    } else if value < KB * KB {
-        format!("{:.0} KB", value / KB)
-    } else {
-        format!("{:.1} MB", value / KB / KB)
-    }
 }
 
 /// `−88%`, `+12%`.

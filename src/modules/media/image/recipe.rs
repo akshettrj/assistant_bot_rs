@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     format::ImageFormat,
-    geometry::{Edges, Point, Ratio, Rect, Size, Target, place},
+    geometry::{Edges, Point, Ratio, Rect, Size, Target, place, scaling},
 };
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -252,6 +252,24 @@ impl Recipe {
     pub fn command(&self) -> String {
         self.to_string()
     }
+
+    /// The size of the result for an image of `size` (as shown), unless it
+    /// depends on what's in the image (a trim) or the crop doesn't fit.
+    pub fn result_size(&self, size: Size) -> Option<Size> {
+        let mut size = self.rotate.apply(size);
+        if let Some(crop) = self.crop {
+            if crop == Crop::Trim {
+                return None;
+            }
+            size = crop.rect(size, None).ok()?.size();
+        }
+        if let Some(resize) = self.resize
+            && let Some(scaling) = scaling(size, resize.target, resize.enlarge)
+        {
+            size = scaling.result();
+        }
+        Some(size)
+    }
 }
 
 impl fmt::Display for Recipe {
@@ -301,7 +319,8 @@ fn rect_text(rect: Rect) -> String {
     format!("{}x{}+{}+{}", rect.width, rect.height, rect.left, rect.top)
 }
 
-fn crop_text(crop: Crop) -> String {
+/// A crop as `/img` takes it, without `crop`.
+pub fn crop_text(crop: Crop) -> String {
     match crop {
         Crop::Ratio { ratio, anchor } => format!("{ratio}{}", anchor_text(anchor)),
         Crop::Size { size, anchor } => {
@@ -326,7 +345,8 @@ fn crop_text(crop: Crop) -> String {
     }
 }
 
-fn resize_text(resize: Resize) -> String {
+/// A resize as `/img` takes it.
+pub fn resize_text(resize: Resize) -> String {
     let target = match resize.target {
         Target::Longest(side) => side.to_string(),
         Target::Percent(percent) => format!("{percent}%"),
@@ -420,6 +440,20 @@ mod tests {
             Crop::Trim.rect(size, Some(Found::Trim(None))),
             Err(CropError::NothingToTrim)
         );
+    }
+
+    #[test]
+    fn result_sizes_are_known_ahead_but_for_trims() {
+        let size = |recipe: &str| {
+            super::super::grammar::parse(recipe)
+                .unwrap()
+                .result_size(Size::new(4000, 3000))
+        };
+        assert_eq!(size("rotate 90 crop 1:1 1080"), Some(Size::new(1080, 1080)));
+        assert_eq!(size("crop top 10% 50%"), Some(Size::new(2000, 1350)));
+        assert_eq!(size("crop trim"), None);
+        assert_eq!(size("crop 100x100+3950+0"), None);
+        assert_eq!(size("webp"), Some(Size::new(4000, 3000)));
     }
 
     #[test]

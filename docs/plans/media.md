@@ -195,12 +195,19 @@ Default qualities: JPEG 85, WebP 80, AVIF 50, JPEG XL 75.
 ## Storage
 
 ```text
-media_sessions  id, chat_id, message_id, owner_id, kind, inputs_json, recipe_json,
-                picker_json?, created_at, expires_at
+media_sessions  id, chat_id, message_id?, owner_id, json, created_at, expires_at
 ```
 
+The JSON is the session's state: its inputs (each with the Telegram file id,
+the cache key, the name and the probe, so the panel shows the file without
+probing it again) and the recipe. One column rather than several, like the
+trips drafts', so that the picker's state and batches add fields, not
+migrations.
+
 Sessions expire after 48 h and are cleaned by a background task. Callback
-data is only `media:<session id>:<action>` (64-byte limit).
+data is only `media:<session id>:<action>` (64-byte limit). A result's 🎛
+button is `media:edit`: it opens a panel on the message it is under, with no
+session until then.
 
 ## Code layout
 
@@ -255,8 +262,9 @@ Each phase ends with a pause for testing on Telegram.
 3. **`/img <steps>`** (done): download, render, reply with the result. The
    dev shell, `checks.tests`, the README and `config.example.toml` got their
    parts early; the NixOS options remain for phase 7.
-4. **Panel**: sessions table, the panel and its slot menus, private-chat
-   panels.
+4. **Panel** (done): sessions table, the panel and its slot menus,
+   private-chat panels, ⌨️ typed values, 🎛 on results. ↘️ Also shrink to
+   fit is a note for now (add a resize), not a button.
 5. **Crop picker**: preview rendering, nudges, buffering.
 6. **Info**: summary and full EXIF.
 7. **Nix and docs**: the NixOS options, the dev shell, README,

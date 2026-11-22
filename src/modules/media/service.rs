@@ -75,6 +75,18 @@ impl MediaState {
         }
     }
 
+    /// What the image at `input` is, once a job slot is free.
+    pub async fn probe_image(
+        &self,
+        settings: &MediaSettings,
+        input: &Path,
+    ) -> Result<Probe, MediaError> {
+        let _job = self.jobs.start(settings.max_concurrent).await;
+        let dir = tempfile::tempdir()?;
+        self.check(&workshop(settings, dir.path()), settings, input)
+            .await
+    }
+
     /// The image at `input` rendered with `recipe`, once a job slot is free.
     pub async fn render_image(
         &self,
@@ -82,20 +94,35 @@ impl MediaState {
         input: &Path,
         recipe: &Recipe,
     ) -> Result<Finished, MediaError> {
+        let _job = self.jobs.start(settings.max_concurrent).await;
+        let dir = tempfile::tempdir()?;
+        let workshop = workshop(settings, dir.path());
+        let probe = self.check(&workshop, settings, input).await?;
+        let render = Render {
+            input,
+            probe: &probe,
+            recipe,
+            defaults: &settings.defaults,
+        };
+        let rendered = self.images.render(workshop, render).await?;
+        Ok(Finished {
+            probe,
+            rendered,
+            _dir: dir,
+        })
+    }
+
+    /// What the image at `input` is, if it is one small enough to work on.
+    async fn check(
+        &self,
+        workshop: &Workshop<'_>,
+        settings: &MediaSettings,
+        input: &Path,
+    ) -> Result<Probe, MediaError> {
         let Some(Kind::Image(format)) = Kind::of_file(input).await? else {
             return Err(MediaError::NotAnImage);
         };
-        let _job = self.jobs.start(settings.max_concurrent).await;
-        let dir = tempfile::tempdir()?;
-        let workshop = Workshop {
-            sandbox: Sandbox {
-                dir: dir.path(),
-                timeout: settings.timeout(),
-            },
-            tools: &settings.tools,
-        };
-
-        let probe = self.images.probe(workshop, input, format).await?;
+        let probe = self.images.probe(*workshop, input, format).await?;
         if probe.pixels() > settings.max_pixels {
             let megapixels = |pixels: u64| pixels.div_ceil(1_000_000);
             return Err(MediaError::TooManyPixels(
@@ -103,22 +130,16 @@ impl MediaState {
                 megapixels(settings.max_pixels),
             ));
         }
-        let rendered = self
-            .images
-            .render(
-                workshop,
-                Render {
-                    input,
-                    probe: &probe,
-                    recipe,
-                    defaults: &settings.defaults,
-                },
-            )
-            .await?;
-        Ok(Finished {
-            probe,
-            rendered,
-            _dir: dir,
-        })
+        Ok(probe)
+    }
+}
+
+fn workshop<'a>(settings: &'a MediaSettings, dir: &'a Path) -> Workshop<'a> {
+    Workshop {
+        sandbox: Sandbox {
+            dir,
+            timeout: settings.timeout(),
+        },
+        tools: &settings.tools,
     }
 }
