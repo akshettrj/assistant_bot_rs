@@ -265,7 +265,12 @@ Each phase ends with a pause for testing on Telegram.
 4. **Panel** (done): sessions table, the panel and its slot menus,
    private-chat panels, ⌨️ typed values, 🎛 on results. ↘️ Also shrink to
    fit is a note for now (add a resize), not a button.
-5. **Crop picker**: preview rendering, nudges, buffering.
+5. **Crop picker** (done): previews (`ImageEngine::preview`: sRGB, flattened
+   on white, at most 1280 px, the rest dimmed to 35%, a frame and a thirds
+   grid drawn in place), nudges, 🎯 Smart (`ImageEngine::focus`), and
+   `Debounce` folding presses into one preview 1.5 s after the last. The
+   picker's state is `State::picker` (serde default, so older sessions still
+   load); it is its own photo message, answered with `media:<session>:p…`.
 6. **Info**: summary and full EXIF.
 7. **Nix and docs**: the NixOS options, the dev shell, README,
    `config.example.toml`.

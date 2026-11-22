@@ -66,6 +66,15 @@ pub struct Render<'a> {
     pub defaults: &'a Defaults,
 }
 
+/// An image as a crop is taken from: its first frame, rotated and flipped as
+/// `recipe` says (the rest of the recipe is ignored).
+#[derive(Clone, Copy, Debug)]
+pub struct Still<'a> {
+    pub input: &'a Path,
+    pub probe: &'a Probe,
+    pub recipe: &'a Recipe,
+}
+
 /// A rendered image, in the job's directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rendered {
@@ -148,6 +157,24 @@ pub trait ImageEngine: Send + Sync + fmt::Debug {
         workshop: Workshop<'a>,
         job: Render<'a>,
     ) -> BoxFuture<'a, Result<Rendered, ImageError>>;
+
+    /// A JPEG of the still, at most `max_side` pixels, showing what `crop`
+    /// keeps (in the still's pixels).
+    fn preview<'a>(
+        &'a self,
+        workshop: Workshop<'a>,
+        still: Still<'a>,
+        crop: Rect,
+        max_side: u32,
+    ) -> BoxFuture<'a, Result<PathBuf, ImageError>>;
+
+    /// Where a smart crop of `size` centres in the still.
+    fn focus<'a>(
+        &'a self,
+        workshop: Workshop<'a>,
+        still: Still<'a>,
+        size: Size,
+    ) -> BoxFuture<'a, Result<Point, ImageError>>;
 }
 
 /// The libvips command line, with oxipng for PNGs when it is there.
@@ -180,6 +207,29 @@ impl ImageEngine for Vips {
         job: Render<'a>,
     ) -> BoxFuture<'a, Result<Rendered, ImageError>> {
         Box::pin(async move { Renderer::new(workshop).render(job).await })
+    }
+
+    fn preview<'a>(
+        &'a self,
+        workshop: Workshop<'a>,
+        still: Still<'a>,
+        crop: Rect,
+        max_side: u32,
+    ) -> BoxFuture<'a, Result<PathBuf, ImageError>> {
+        Box::pin(async move { Renderer::new(workshop).preview(still, crop, max_side).await })
+    }
+
+    fn focus<'a>(
+        &'a self,
+        workshop: Workshop<'a>,
+        still: Still<'a>,
+        size: Size,
+    ) -> BoxFuture<'a, Result<Point, ImageError>> {
+        Box::pin(async move {
+            let renderer = Renderer::new(workshop);
+            let (image, _) = renderer.still(still).await?;
+            renderer.attention(&image, size).await
+        })
     }
 }
 
@@ -268,6 +318,127 @@ impl<'a> Renderer<'a> {
         Ok(())
     }
 
+    /// Applies the recipe's rotation and flips to every frame of an image of
+    /// `size`, and returns its new size.
+    async fn turn(
+        &self,
+        frames: &mut [PathBuf],
+        recipe: &Recipe,
+        size: Size,
+    ) -> Result<Size, ImageError> {
+        if recipe.rotate != Rotation::None {
+            let angle = format!("d{}", recipe.rotate.degrees());
+            self.each(frames, "rot", &[angle]).await?;
+        }
+        for (flip, direction) in [
+            (recipe.flip.horizontal, "horizontal"),
+            (recipe.flip.vertical, "vertical"),
+        ] {
+            if flip {
+                self.each(frames, "flip", &[direction.to_string()]).await?;
+            }
+        }
+        Ok(recipe.rotate.apply(size))
+    }
+
+    /// The image's first frame, oriented, rotated and flipped as the recipe
+    /// says: what a crop is taken from.
+    async fn still(&self, still: Still<'_>) -> Result<(PathBuf, Size), ImageError> {
+        let mut frames = self.load(still.input, still.probe, false).await?;
+        let size = self
+            .turn(&mut frames, still.recipe, still.probe.size)
+            .await?;
+        Ok((frames.remove(0), size))
+    }
+
+    /// The still with everything outside `crop` dimmed, a frame around it
+    /// and a rule-of-thirds grid inside, at most `max_side` pixels, as a
+    /// JPEG.
+    async fn preview(
+        &self,
+        still: Still<'_>,
+        crop: Rect,
+        max_side: u32,
+    ) -> Result<PathBuf, ImageError> {
+        let (image, size) = self.still(still).await?;
+        // Transparency goes white, and greys get colour channels, so that
+        // the drawing's ink is white everywhere.
+        let srgb = self.op("colourspace", &image, &["srgb"]).await?;
+        let mut shown = self.op("flatten", &srgb, &["--background", "255"]).await?;
+        let scale = (f64::from(max_side) / f64::from(size.width.max(size.height))).min(1.0);
+        let shown_size = size.scaled(scale);
+        if scale < 1.0 {
+            let ratio = |to: u32, from: u32| format!("{:.12}", f64::from(to) / f64::from(from));
+            let args = [
+                ratio(shown_size.width, size.width),
+                "--vscale".to_string(),
+                ratio(shown_size.height, size.height),
+            ];
+            shown = self.op("resize", &shown, &args).await?;
+        }
+        let rect = crop.scaled(scale, shown_size);
+
+        let dimmed = self.op("linear", &shown, &["0.35", "0", "--uchar"]).await?;
+        let bright = self.op("extract_area", &shown, &rect_args(rect)).await?;
+        let drawn = self.file("v");
+        self.vips([
+            OsArg::from("insert"),
+            (&dimmed).into(),
+            (&bright).into(),
+            (&drawn).into(),
+            rect.left.to_string().into(),
+            rect.top.to_string().into(),
+        ])
+        .await?;
+
+        // Drawn in place, on the `.v` file.
+        let draw = |operation: &str, values: [u32; 4]| {
+            let mut args = vec![OsArg::from(operation), (&drawn).into(), "255".into()];
+            args.extend(values.map(|value| OsArg::from(value.to_string())));
+            args
+        };
+        let (left, top, width, height) = (rect.left, rect.top, rect.width, rect.height);
+        let (right, bottom) = (left + width - 1, top + height - 1);
+        let mut drawings = vec![draw("draw_rect", [left, top, width, height])];
+        for third in [1, 2] {
+            let x = left + width * third / 3;
+            let y = top + height * third / 3;
+            drawings.push(draw("draw_line", [x, top, x, bottom]));
+            drawings.push(draw("draw_line", [left, y, right, y]));
+        }
+        for args in drawings {
+            self.vips(args).await?;
+        }
+
+        let jpeg = self.file("jpg");
+        self.vips([
+            OsArg::from("jpegsave"),
+            (&drawn).into(),
+            (&jpeg).into(),
+            "--Q".into(),
+            "80".into(),
+            "--keep".into(),
+            "none".into(),
+        ])
+        .await?;
+        Ok(jpeg)
+    }
+
+    /// Runs `operation` on `input` into a new `.v` file, with `args` after
+    /// the two files.
+    async fn op<S: AsRef<std::ffi::OsStr>>(
+        &self,
+        operation: &str,
+        input: &Path,
+        args: &[S],
+    ) -> Result<PathBuf, ImageError> {
+        let out = self.file("v");
+        let mut command: Vec<OsArg> = vec![operation.into(), input.into(), (&out).into()];
+        command.extend(args.iter().map(|arg| arg.as_ref().to_os_string()));
+        self.vips(command).await?;
+        Ok(out)
+    }
+
     async fn render(self, job: Render<'_>) -> Result<Rendered, ImageError> {
         let probe = job.probe;
         let recipe = job.recipe;
@@ -282,22 +453,7 @@ impl<'a> Renderer<'a> {
         }
 
         let mut frames = self.load(job.input, probe, animated).await?;
-        let mut size = probe.size;
-
-        if recipe.rotate != Rotation::None {
-            let angle = format!("d{}", recipe.rotate.degrees());
-            self.each(&mut frames, "rot", &[angle]).await?;
-            size = recipe.rotate.apply(size);
-        }
-        for (flip, direction) in [
-            (recipe.flip.horizontal, "horizontal"),
-            (recipe.flip.vertical, "vertical"),
-        ] {
-            if flip {
-                self.each(&mut frames, "flip", &[direction.to_string()])
-                    .await?;
-            }
-        }
+        let mut size = self.turn(&mut frames, recipe, probe.size).await?;
 
         if let Some(crop) = recipe.crop {
             let found = match crop.lookup(size) {
@@ -913,5 +1069,78 @@ mod with_vips {
         let (_, tight) = render(&input, ImageFormat::Png, "jpg 1kb").await;
         assert_eq!(tight.quality, Quality::new(40));
         assert_eq!(tight.notes, [Note::TargetMissed { target: 1024 }]);
+    }
+
+    /// The value of a pixel, as libvips reads it.
+    fn pixel(path: &Path, x: u32, y: u32) -> Vec<u32> {
+        let output = Command::new("vips")
+            .args([
+                "getpoint",
+                &path.to_string_lossy(),
+                &x.to_string(),
+                &y.to_string(),
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .split_whitespace()
+            .map(|value| value.parse::<f64>().unwrap() as u32)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn previews_dim_what_the_crop_leaves_out() {
+        if !available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        // White, so that dimmed is grey and kept is white.
+        vips(
+            dir.path(),
+            &["black", "black.v", "400", "300", "--bands", "3"],
+        );
+        vips(
+            dir.path(),
+            &["linear", "black.v", "white.png", "1", "255", "--uchar"],
+        );
+        let input = dir.path().join("white.png");
+
+        let work = tempfile::tempdir().unwrap();
+        let tools = Tools::default();
+        let workshop = Workshop {
+            sandbox: Sandbox {
+                dir: work.path(),
+                timeout: Duration::from_secs(60),
+            },
+            tools: &tools,
+        };
+        let probe = Vips
+            .probe(workshop, &input, ImageFormat::Png)
+            .await
+            .unwrap();
+        let recipe = parse("rotate 90").unwrap();
+        let still = Still {
+            input: &input,
+            probe: &probe,
+            recipe: &recipe,
+        };
+        // In the rotated image, 300×400; previewed at most 200 px: 150×200.
+        let crop = Rect::new(100, 100, 100, 200);
+        let preview = Vips.preview(workshop, still, crop, 200).await.unwrap();
+        assert_eq!(
+            read_back(&preview),
+            (Some(ImageFormat::Jpeg), Size::new(150, 200))
+        );
+        let dimmed = pixel(&preview, 10, 10);
+        let kept = pixel(&preview, 90, 90);
+        assert!(dimmed.iter().all(|value| *value < 120), "{dimmed:?}");
+        assert!(kept.iter().all(|value| *value > 230), "{kept:?}");
+
+        let focus = Vips
+            .focus(workshop, still, Size::new(100, 100))
+            .await
+            .unwrap();
+        assert!(focus.x < 300 && focus.y < 400, "{focus:?}");
     }
 }

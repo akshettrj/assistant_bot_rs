@@ -31,7 +31,7 @@ impl Size {
     }
 
     /// This size scaled by `scale`, each side at least a pixel.
-    fn scaled(self, scale: f64) -> Self {
+    pub fn scaled(self, scale: f64) -> Self {
         let side = |length: u32| ((f64::from(length) * scale).round() as u32).max(1);
         Self::new(side(self.width), side(self.height))
     }
@@ -84,6 +84,17 @@ impl Rect {
     /// Whether it is the whole of an image of `size`.
     pub fn is_whole(self, size: Size) -> bool {
         self == Self::new(0, 0, size.width, size.height)
+    }
+
+    /// This rectangle in the image scaled by `scale`, of size `within`:
+    /// still inside it, and at least a pixel.
+    pub fn scaled(self, scale: f64, within: Size) -> Self {
+        let scale = |length: u32| (f64::from(length) * scale).round() as u32;
+        let left = scale(self.left).min(within.width - 1);
+        let top = scale(self.top).min(within.height - 1);
+        let width = scale(self.width).clamp(1, within.width - left);
+        let height = scale(self.height).clamp(1, within.height - top);
+        Self::new(left, top, width, height)
     }
 }
 
@@ -358,6 +369,19 @@ mod tests {
         ) {
             let edges = Edges { top, right, bottom, left };
             prop_assert!(edges.apply(size).fits(size));
+        }
+
+        #[test]
+        fn scaled_rectangles_stay_inside(
+            within in sizes(),
+            size in sizes(),
+            x in 0u32..6000,
+            y in 0u32..6000,
+            scale in 0.01f64..1.0,
+        ) {
+            let rect = place(size, within, Some(Point { x, y }));
+            let shown = within.scaled(scale);
+            prop_assert!(rect.scaled(scale, shown).fits(shown));
         }
 
         #[test]

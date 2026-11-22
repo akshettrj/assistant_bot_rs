@@ -8,6 +8,7 @@
 //! [`session`] keeps the panels' state, and [`telegram`] handles the updates.
 
 pub mod cache;
+pub mod debounce;
 pub mod image;
 pub mod kind;
 pub mod service;

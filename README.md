@@ -487,6 +487,14 @@ the panel stays to try again. Under every result, 🎛 Keep working on it opens 
 panel on the result. Only whoever opened a panel (and the owner) may press its
 buttons, and panels work for 48 hours, restarts included.
 
+**Picking a crop.** ✂️ Crop ▸ 🎯 Pick the area… posts a preview of the image with
+the crop bright and the rest dimmed, and a thirds grid. Move it with ⬅️ ⬆️ ⬇️
+➡️, resize it with ➕ and ➖, by steps of 1, 5 or 10% (📏), lock it to a ratio
+(🔒), or centre it on what matters (🎯 Smart). The caption's numbers follow
+each press at once, and the preview a moment after the last one, so a burst
+of presses renders one preview (🔄 renders it now). ✅ Use this crop writes it
+to the recipe as `crop WxH+X+Y`.
+
 - Formats: JPEG, PNG, WebP, GIF, AVIF, HEIC, JPEG XL, TIFF and SVG in; JPEG,
   PNG, WebP, AVIF, JPEG XL and GIF out. The input's format is kept unless
   another is asked (HEIC becomes JPEG). Animated GIFs and WebPs stay animated

@@ -9,11 +9,11 @@ use chrono::Utc;
 use teloxide::{
     ApiError, RequestError,
     prelude::*,
-    types::{FileId, InlineKeyboardMarkup, MessageId, ParseMode, ReplyParameters},
+    types::{InlineKeyboardMarkup, MessageId, ParseMode, ReplyParameters},
     utils::html::escape,
 };
 
-use super::{Source, current_settings, deliver, fetch, own_source, reply, send};
+use super::{Source, current_settings, deliver, fetch, own_source, picker, reply, send};
 use crate::{
     bot::AssistantBot,
     context::AppContext,
@@ -119,6 +119,9 @@ pub async fn handle_button(
     let keep = current_settings(&ctx).defaults.keep_metadata;
 
     match action {
+        Action::Pick(pick) => {
+            picker::press(&bot, &ctx, &state, &query, message, session, pick).await
+        }
         Action::Show(view) => {
             show(&bot, &session, message, view, keep).await?;
             toast(&bot, &query, "", false).await
@@ -216,8 +219,28 @@ async fn edit(
     }
 }
 
+/// Shows the main menu of the session's panel, e.g. once the picker set a
+/// crop.
+pub(super) async fn refresh_panel(
+    bot: &AssistantBot,
+    session: &Session,
+    keep: bool,
+) -> HandlerResult {
+    let Some(panel) = session.message else {
+        return Ok(());
+    };
+    edit(
+        bot,
+        session.chat,
+        panel,
+        text(&session.state, keep),
+        keyboard(session.id, &session.state, View::Main, keep),
+    )
+    .await
+}
+
 /// Answers a button press, with `text` if there is one.
-async fn toast(
+pub(super) async fn toast(
     bot: &AssistantBot,
     query: &CallbackQuery,
     text: &str,
@@ -240,14 +263,7 @@ async fn apply(
     panel: &Message,
 ) -> HandlerResult {
     let settings = current_settings(ctx);
-    let input = session.state.input();
-    let source = Source {
-        id: FileId(input.file_id.clone()),
-        unique_id: input.unique_id.clone(),
-        size: input.probe.bytes,
-        name: input.name.clone(),
-        compressed: input.compressed,
-    };
+    let source = Source::stored(session.state.input());
     let chat = panel.chat.id;
     let path = match fetch(bot, state, &settings, chat, &source).await {
         Ok(path) => path,

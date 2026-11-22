@@ -4,6 +4,7 @@
 //! compress again.
 
 mod panel;
+mod picker;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -27,6 +28,7 @@ use super::{
         recipe::Recipe,
     },
     service::{Finished, MediaState},
+    session::Input,
     settings::MediaSettings,
 };
 use crate::{
@@ -52,6 +54,19 @@ struct Source {
     name: Option<String>,
     /// Sent as a photo, which Telegram compressed.
     compressed: bool,
+}
+
+impl Source {
+    /// The file of a session.
+    fn stored(input: &Input) -> Self {
+        Self {
+            id: FileId(input.file_id.clone()),
+            unique_id: input.unique_id.clone(),
+            size: input.probe.bytes,
+            name: input.name.clone(),
+            compressed: input.compressed,
+        }
+    }
 }
 
 pub async fn handle_command(

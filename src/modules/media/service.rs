@@ -3,7 +3,7 @@
 
 use std::{
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
@@ -11,8 +11,10 @@ use tempfile::TempDir;
 
 use super::{
     cache::Cache,
+    debounce::Debounce,
     image::{
-        engine::{ImageEngine, ImageError, Probe, Render, Rendered, Workshop},
+        engine::{ImageEngine, ImageError, Probe, Render, Rendered, Still, Workshop},
+        geometry::{Point, Rect, Size},
         recipe::Recipe,
     },
     kind::Kind,
@@ -20,13 +22,25 @@ use super::{
     tool::{Jobs, Sandbox},
 };
 
+/// The longest side of a crop's preview.
+const PREVIEW_SIDE: u32 = 1280;
+
 /// What the module's handlers share, besides the app's context.
 #[derive(Debug)]
 pub struct MediaState {
     pub images: Arc<dyn ImageEngine>,
     pub jobs: Jobs,
+    /// The crop pickers' pending previews, by session.
+    pub previews: Debounce,
     /// Opened on first use, in the configured directory.
     cache: Mutex<Option<Arc<Cache>>>,
+}
+
+/// A crop's preview, kept until this is dropped.
+#[derive(Debug)]
+pub struct Previewed {
+    pub path: PathBuf,
+    _dir: TempDir,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -57,8 +71,56 @@ impl MediaState {
         Self {
             images,
             jobs: Jobs::default(),
+            previews: Debounce::default(),
             cache: Mutex::default(),
         }
+    }
+
+    /// A preview of what `crop` keeps of the image at `input` (probed as
+    /// `probe`), rotated and flipped as `recipe` says.
+    pub async fn preview_crop(
+        &self,
+        settings: &MediaSettings,
+        input: &Path,
+        probe: &Probe,
+        recipe: &Recipe,
+        crop: Rect,
+    ) -> Result<Previewed, MediaError> {
+        let _job = self.jobs.start(settings.max_concurrent).await;
+        let dir = tempfile::tempdir()?;
+        let still = Still {
+            input,
+            probe,
+            recipe,
+        };
+        let path = self
+            .images
+            .preview(workshop(settings, dir.path()), still, crop, PREVIEW_SIDE)
+            .await?;
+        Ok(Previewed { path, _dir: dir })
+    }
+
+    /// Where a smart crop of `size` centres in the image at `input`, rotated
+    /// and flipped as `recipe` says.
+    pub async fn focus(
+        &self,
+        settings: &MediaSettings,
+        input: &Path,
+        probe: &Probe,
+        recipe: &Recipe,
+        size: Size,
+    ) -> Result<Point, MediaError> {
+        let _job = self.jobs.start(settings.max_concurrent).await;
+        let dir = tempfile::tempdir()?;
+        let still = Still {
+            input,
+            probe,
+            recipe,
+        };
+        Ok(self
+            .images
+            .focus(workshop(settings, dir.path()), still, size)
+            .await?)
     }
 
     /// The cache, in the directory the settings name.

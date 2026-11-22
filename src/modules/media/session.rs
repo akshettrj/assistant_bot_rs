@@ -7,7 +7,7 @@ use sea_orm::{ConnectionTrait, DbErr};
 use serde::{Deserialize, Serialize};
 use teloxide::types::{ChatId, MessageId, UserId};
 
-use super::image::{engine::Probe, recipe::Recipe};
+use super::image::{engine::Probe, picker::Picker, recipe::Recipe};
 use crate::db::{entities::media_sessions, repositories::media_sessions as repository};
 
 /// How long a panel works.
@@ -32,6 +32,9 @@ pub struct State {
     /// One file for now; batches will hold several.
     pub inputs: Vec<Input>,
     pub recipe: Recipe,
+    /// The crop picker, while it is open.
+    #[serde(default)]
+    pub picker: Option<Picker>,
 }
 
 impl State {
@@ -39,6 +42,7 @@ impl State {
         Self {
             inputs: vec![input],
             recipe: Recipe::default(),
+            picker: None,
         }
     }
 

@@ -8,5 +8,6 @@ pub mod format;
 pub mod geometry;
 pub mod grammar;
 pub mod panel;
+pub mod picker;
 pub mod recipe;
 pub mod search;

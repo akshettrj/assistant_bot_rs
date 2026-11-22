@@ -12,6 +12,7 @@ use super::{
     format::ImageFormat,
     geometry::{Ratio, Target},
     grammar,
+    picker::{Direction, Picker},
     recipe::{
         Anchor, Crop, Goal, Quality, Recipe, Resize, Rotation, bytes_text, crop_text, resize_text,
     },
@@ -74,6 +75,82 @@ pub enum Action {
     Format(Option<ImageFormat>),
     Goal(Goal),
     NoGoal,
+    /// The crop picker's buttons.
+    Pick(Pick),
+}
+
+/// What a crop picker's button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// Opens the picker, from the crop menu.
+    Open,
+    Nudge(Direction),
+    Grow,
+    Shrink,
+    Step,
+    Lock,
+    /// Centres the crop on what matters.
+    Smart,
+    /// Renders the preview now.
+    Preview,
+    /// Writes the crop to the recipe and closes the picker.
+    Use,
+    /// Closes the picker, leaving the recipe as it was.
+    Back,
+}
+
+impl Pick {
+    const ALL: [Self; 13] = [
+        Self::Open,
+        Self::Nudge(Direction::Left),
+        Self::Nudge(Direction::Right),
+        Self::Nudge(Direction::Up),
+        Self::Nudge(Direction::Down),
+        Self::Grow,
+        Self::Shrink,
+        Self::Step,
+        Self::Lock,
+        Self::Smart,
+        Self::Preview,
+        Self::Use,
+        Self::Back,
+    ];
+
+    fn code(self) -> char {
+        match self {
+            Self::Open => 'o',
+            Self::Nudge(Direction::Left) => 'l',
+            Self::Nudge(Direction::Right) => 'r',
+            Self::Nudge(Direction::Up) => 'u',
+            Self::Nudge(Direction::Down) => 'd',
+            Self::Grow => 'g',
+            Self::Shrink => 's',
+            Self::Step => 't',
+            Self::Lock => 'a',
+            Self::Smart => '!',
+            Self::Preview => 'p',
+            Self::Use => 'y',
+            Self::Back => 'n',
+        }
+    }
+
+    fn from_code(code: char) -> Option<Self> {
+        Self::ALL.into_iter().find(|pick| pick.code() == code)
+    }
+
+    /// What this button does to `picker` by itself; `false` for the ones
+    /// that need more (the image, the recipe, the chat).
+    pub fn edit(self, picker: &mut Picker) -> bool {
+        match self {
+            Self::Nudge(direction) => picker.nudge(direction),
+            Self::Grow => picker.grow(),
+            Self::Shrink => picker.shrink(),
+            Self::Step => picker.next_step(),
+            Self::Lock => picker.next_lock(),
+            Self::Open | Self::Smart | Self::Preview | Self::Use | Self::Back => return false,
+        }
+        true
+    }
 }
 
 impl View {
@@ -177,6 +254,7 @@ impl Action {
             Self::Goal(Goal::Quality(quality)) => format!("q{}", quality.get()),
             Self::Goal(Goal::Bytes(bytes)) => format!("b{}", bytes.div_ceil(1024)),
             Self::NoGoal => "q0".into(),
+            Self::Pick(pick) => format!("p{}", pick.code()),
         }
     }
 
@@ -210,6 +288,7 @@ impl Action {
         match kind {
             'v' => single().and_then(View::from_code).map(Self::Show),
             'a' => single().and_then(Slot::from_code).map(Self::Ask),
+            'p' => single().and_then(Pick::from_code).map(Self::Pick),
             'c' => {
                 let (width, height) = rest.split_once(':')?;
                 Ratio::new(width.parse().ok()?, height.parse().ok()?).map(Self::Ratio)
@@ -260,7 +339,9 @@ impl Action {
     /// when `keep_by_default`.
     pub fn edit(self, recipe: &mut Recipe, keep_by_default: bool) -> bool {
         match self {
-            Self::Show(_) | Self::Ask(_) | Self::Apply | Self::Close => return false,
+            Self::Show(_) | Self::Ask(_) | Self::Apply | Self::Close | Self::Pick(_) => {
+                return false;
+            }
             Self::Rotate => recipe.rotate = recipe.rotate.turned(),
             Self::Mirror => recipe.flip.horizontal = !recipe.flip.horizontal,
             Self::Flip => recipe.flip.vertical = !recipe.flip.vertical,
@@ -511,6 +592,10 @@ pub fn keyboard(id: i32, state: &State, view: View, keep_by_default: bool) -> In
                 ),
                 button("⌨️ Type a crop…".into(), Action::Ask(Slot::Crop)),
             ]);
+            rows.push(vec![button(
+                "🎯 Pick the area…".into(),
+                Action::Pick(Pick::Open),
+            )]);
             rows.push(vec![button("🗑 No crop".into(), Action::NoCrop), back()]);
             rows
         }
@@ -593,6 +678,57 @@ pub fn keyboard(id: i32, state: &State, view: View, keep_by_default: bool) -> In
     InlineKeyboardMarkup::new(rows)
 }
 
+/// The crop picker's caption: the crop in the image's pixels.
+pub fn picker_caption(picker: &Picker) -> String {
+    let rect = picker.rect;
+    let lock = picker
+        .lock
+        .map_or_else(|| "free".to_string(), |ratio| ratio.to_string());
+    format!(
+        "✂️ {} {} at {},{} of {}\nStep {}% · ratio {lock}\nThe bright part is kept; the preview \
+         follows a moment after your last press.",
+        bold("Crop"),
+        rect.size(),
+        rect.left,
+        rect.top,
+        picker.within,
+        picker.step.percent(),
+    )
+}
+
+/// The crop picker's keyboard, for session `id`.
+pub fn picker_keyboard(id: i32, picker: &Picker) -> InlineKeyboardMarkup {
+    let button = |label: String, pick: Pick| {
+        InlineKeyboardButton::callback(label, Action::Pick(pick).data(id))
+    };
+    let lock = picker.lock.map_or_else(
+        || "🔓 Ratio: free".to_string(),
+        |ratio| format!("🔒 Ratio: {ratio}"),
+    );
+    InlineKeyboardMarkup::new([
+        vec![
+            button("⬅️".into(), Pick::Nudge(Direction::Left)),
+            button("⬆️".into(), Pick::Nudge(Direction::Up)),
+            button("⬇️".into(), Pick::Nudge(Direction::Down)),
+            button("➡️".into(), Pick::Nudge(Direction::Right)),
+        ],
+        vec![
+            button("➕ Bigger".into(), Pick::Grow),
+            button("➖ Smaller".into(), Pick::Shrink),
+            button(format!("📏 Step: {}%", picker.step.percent()), Pick::Step),
+        ],
+        vec![
+            button(lock, Pick::Lock),
+            button("🎯 Smart".into(), Pick::Smart),
+        ],
+        vec![
+            button("❌ Back".into(), Pick::Back),
+            button("🔄 Preview".into(), Pick::Preview),
+            button("✅ Use this crop".into(), Pick::Use),
+        ],
+    ])
+}
+
 /// The keyboard under a result.
 pub fn result_keyboard() -> InlineKeyboardMarkup {
     InlineKeyboardMarkup::new([[InlineKeyboardButton::callback(
@@ -646,6 +782,7 @@ mod tests {
             actions.push(Action::Ask(slot));
         }
         actions.extend(ImageFormat::OUTPUTS.map(|format| Action::Format(Some(format))));
+        actions.extend(Pick::ALL.map(Action::Pick));
         actions
     }
 
