@@ -26,8 +26,11 @@
 
       craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
 
+      # The programs the media module runs, for the dev shell and the tests.
+      mediaTools = [ (pkgs.lib.getBin pkgs.vips) pkgs.oxipng ];
+
       build = pkgs.callPackage ./nix/build.nix {
-        inherit craneLib;
+        inherit craneLib mediaTools;
         fmtToolchain = fenixPkgs.combine [ rustToolchain nightlyRustfmt ];
       };
     in
@@ -62,7 +65,7 @@
           pkgs.sea-orm-cli
           pkgs.sqlite
           pkgs.taplo
-        ];
+        ] ++ mediaTools;
       };
     }
   ) // {

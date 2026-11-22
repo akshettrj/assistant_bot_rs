@@ -5,6 +5,8 @@
   craneLib,
   # A toolchain whose rustfmt understands the unstable options of rustfmt.toml.
   fmtToolchain,
+  # The programs the media module runs, so that its tests against them run.
+  mediaTools ? [ ],
 }:
 
 let
@@ -47,6 +49,7 @@ in
 
     tests = craneLib.cargoTest (commonArgs // {
       inherit cargoArtifacts;
+      nativeCheckInputs = mediaTools;
       cargoTestExtraArgs = "--workspace";
     });
 
