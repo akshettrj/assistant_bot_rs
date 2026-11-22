@@ -3,6 +3,7 @@
 //! opens a [`panel`]. Results go back as documents, which Telegram doesn't
 //! compress again.
 
+mod info;
 mod panel;
 mod picker;
 
@@ -135,8 +136,15 @@ async fn img(
     else {
         return reply(bot, msg, usage()).await;
     };
-    if args.is_empty() {
-        return panel::open(bot, ctx, state, msg, source, user.id).await;
+    let here = (msg.chat.id, msg.id);
+    match args.to_lowercase().as_str() {
+        "" => return panel::open(bot, ctx, state, msg, source, user.id).await,
+        "info" => return info::send_info(bot, ctx, state, here, &source, None, None).await,
+        // Not `meta`, the step that keeps the metadata.
+        "exif" | "metadata" => {
+            return info::send_exif(bot, ctx, state, here, &source).await;
+        }
+        _ => {}
     }
     let recipe = match grammar::parse(args) {
         Ok(recipe) => recipe,
@@ -251,10 +259,12 @@ async fn send(
 fn usage() -> String {
     format!(
         "{} in reply to an image, or as its caption: alone for a panel of buttons, or with what \
-         to do:\n{}\n\ne.g. {}",
+         to do:\n{}\n\ne.g. {}\n{} what it is, {} every tag of its metadata",
         bold("/img"),
         escape(grammar::STEPS),
         code_inline("/img crop 1:1 smart 1080 webp q80"),
+        code_inline("/img info"),
+        code_inline("/img exif"),
     )
 }
 

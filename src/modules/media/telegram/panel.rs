@@ -13,7 +13,7 @@ use teloxide::{
     utils::html::escape,
 };
 
-use super::{Source, current_settings, deliver, fetch, own_source, picker, reply, send};
+use super::{Source, current_settings, deliver, fetch, info, own_source, picker, reply, send};
 use crate::{
     bot::AssistantBot,
     context::AppContext,
@@ -121,6 +121,17 @@ pub async fn handle_button(
     match action {
         Action::Pick(pick) => {
             picker::press(&bot, &ctx, &state, &query, message, session, pick).await
+        }
+        Action::Info | Action::Exif => {
+            toast(&bot, &query, "", false).await?;
+            let input = session.state.input();
+            let (here, source) = ((message.chat.id, message.id), Source::stored(input));
+            if action == Action::Info {
+                let probe = Some(input.probe);
+                info::send_info(&bot, &ctx, &state, here, &source, probe, Some(session.id)).await
+            } else {
+                info::send_exif(&bot, &ctx, &state, here, &source).await
+            }
         }
         Action::Show(view) => {
             show(&bot, &session, message, view, keep).await?;

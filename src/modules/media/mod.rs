@@ -11,6 +11,7 @@ pub mod cache;
 pub mod debounce;
 pub mod image;
 pub mod kind;
+pub mod metadata;
 pub mod service;
 pub mod session;
 pub mod settings;

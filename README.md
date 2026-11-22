@@ -495,6 +495,14 @@ each press at once, and the preview a moment after the last one, so a burst
 of presses renders one preview (🔄 renders it now). ✅ Use this crop writes it
 to the recipe as `crop WxH+X+Y`.
 
+**What it is.** `/img info` (or ℹ️ Info on the panel) tells the format, size,
+frames and colour profile, and sums up the metadata: the camera and lens, the
+exposure, when it was taken, and where, with a map link (results leave the
+place out unless `keep-meta`). `/img exif` (or 📋 Full EXIF under the info)
+lists every tag by group, in a collapsed quote, or as a text file when there
+are too many. Photos sent as photos have lost their metadata to Telegram's
+compression: send the file.
+
 - Formats: JPEG, PNG, WebP, GIF, AVIF, HEIC, JPEG XL, TIFF and SVG in; JPEG,
   PNG, WebP, AVIF, JPEG XL and GIF out. The input's format is kept unless
   another is asked (HEIC becomes JPEG). Animated GIFs and WebPs stay animated
@@ -506,8 +514,8 @@ to the recipe as `crop WxH+X+Y`.
   bot says so). Files are limited to 20 MB in and 50 MB out by Telegram's Bot
   API.
 - The work is done by [libvips](https://www.libvips.org) (`vips`,
-  `vipsheader`) and, for PNGs, [oxipng](https://github.com/oxipng/oxipng),
-  which the dev shell provides. They run in an empty directory with none of
+  `vipsheader`), [oxipng](https://github.com/oxipng/oxipng) for PNGs and
+  [exiftool](https://exiftool.org) for metadata, which the dev shell provides. They run in an empty directory with none of
   the bot's environment, a time limit (`timeout_secs`) and at most
   `max_concurrent` files at once. Each file is read with its own format's
   loader, recognized from its bytes, so libvips never hands one to

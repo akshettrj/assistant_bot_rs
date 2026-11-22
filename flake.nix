@@ -27,7 +27,7 @@
       craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
 
       # The programs the media module runs, for the dev shell and the tests.
-      mediaTools = [ (pkgs.lib.getBin pkgs.vips) pkgs.oxipng ];
+      mediaTools = [ (pkgs.lib.getBin pkgs.vips) pkgs.oxipng pkgs.exiftool ];
 
       build = pkgs.callPackage ./nix/build.nix {
         inherit craneLib mediaTools;

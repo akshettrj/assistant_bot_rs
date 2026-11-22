@@ -94,6 +94,10 @@ impl Tools {
     pub fn oxipng(&self) -> Program {
         Program::new("oxipng", self.oxipng.as_deref())
     }
+
+    pub fn exiftool(&self) -> Program {
+        Program::new("exiftool", self.exiftool.as_deref())
+    }
 }
 
 impl MediaSettings {

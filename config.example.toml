@@ -137,9 +137,10 @@ auto_rates = true
 [modules.trips.categories]
 # visa = "🛂 Visa"
 
-# Image work (/img): convert, compress, crop, resize and rotate, with libvips
-# (`vips` and `vipsheader`) and, for smaller PNGs, oxipng. They must be on the
-# PATH (the NixOS module and the dev shell provide them), or set below.
+# Image work (/img): convert, compress, crop, resize, rotate and inspect, with
+# libvips (`vips` and `vipsheader`), oxipng for smaller PNGs, and exiftool for
+# metadata. They must be on the PATH (the dev shell provides them), or set
+# below.
 # Allow it with `telegram.allowed_users.media = [<user id>]`.
 [modules.media]
 # Runtime. At most this many files are processed at once; the others wait.
@@ -172,6 +173,8 @@ keep_metadata = false
 # vips = "/opt/vips/bin/vips"
 # vipsheader = "/opt/vips/bin/vipsheader"
 # oxipng = "/usr/local/bin/oxipng"
+# For /img info and /img exif; without it, they show only what libvips knows.
+# exiftool = "/usr/bin/exiftool"
 
 # The AI that reads messages (e.g. "dinner 2400, Ann and I split it" becomes a
 # draft expense to check), without tools. With an API key it calls the Claude

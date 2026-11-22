@@ -18,8 +18,9 @@ use super::{
         recipe::Recipe,
     },
     kind::Kind,
+    metadata::{self, Metadata},
     settings::MediaSettings,
-    tool::{Jobs, Sandbox},
+    tool::{Jobs, Sandbox, ToolError},
 };
 
 /// The longest side of a crop's preview.
@@ -54,6 +55,8 @@ pub enum MediaError {
     TooManyPixels(u64, u64),
     #[error(transparent)]
     Image(#[from] ImageError),
+    #[error(transparent)]
+    Tool(#[from] ToolError),
     #[error("couldn't work on the file: {0}")]
     Io(#[from] io::Error),
 }
@@ -73,6 +76,29 @@ impl MediaState {
             jobs: Jobs::default(),
             previews: Debounce::default(),
             cache: Mutex::default(),
+        }
+    }
+
+    /// The metadata of the file at `input`; `None` when exiftool isn't
+    /// installed.
+    pub async fn metadata(
+        &self,
+        settings: &MediaSettings,
+        input: &Path,
+    ) -> Result<Option<Metadata>, MediaError> {
+        let _job = self.jobs.start(settings.max_concurrent).await;
+        let dir = tempfile::tempdir()?;
+        let sandbox = Sandbox {
+            dir: dir.path(),
+            timeout: settings.timeout(),
+        };
+        match metadata::read(&sandbox, &settings.tools.exiftool(), input).await {
+            Ok(metadata) => Ok(Some(metadata)),
+            Err(error) if error.is_missing() => {
+                tracing::debug!(%error, "no metadata without exiftool");
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
         }
     }
 

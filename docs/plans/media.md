@@ -271,7 +271,13 @@ Each phase ends with a pause for testing on Telegram.
    `Debounce` folding presses into one preview 1.5 s after the last. The
    picker's state is `State::picker` (serde default, so older sessions still
    load); it is its own photo message, answered with `media:<session>:p…`.
-6. **Info**: summary and full EXIF.
+6. **Info** (done): `metadata.rs` reads tags with exiftool (`-json
+   -groupNames1 -coordFormat %+.6f`, without the System, File and ExifTool
+   groups, which only describe the cached copy), shared by every kind;
+   `image/info.rs` sums them up (camera, exposure, date, 📍 with an
+   OpenStreetMap link) and lists them by group, as an expandable quote or a
+   `.txt` past 3800 characters. Without exiftool, info shows what the probe
+   knows and says so.
 7. **Nix and docs**: the NixOS options, the dev shell, README,
    `config.example.toml`.
 

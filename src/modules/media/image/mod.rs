@@ -7,6 +7,7 @@ pub mod engine;
 pub mod format;
 pub mod geometry;
 pub mod grammar;
+pub mod info;
 pub mod panel;
 pub mod picker;
 pub mod recipe;

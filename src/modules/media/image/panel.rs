@@ -77,6 +77,10 @@ pub enum Action {
     NoGoal,
     /// The crop picker's buttons.
     Pick(Pick),
+    /// What the image is: format, size, an EXIF summary.
+    Info,
+    /// Every tag of its metadata.
+    Exif,
 }
 
 /// What a crop picker's button does.
@@ -255,6 +259,8 @@ impl Action {
             Self::Goal(Goal::Bytes(bytes)) => format!("b{}", bytes.div_ceil(1024)),
             Self::NoGoal => "q0".into(),
             Self::Pick(pick) => format!("p{}", pick.code()),
+            Self::Info => "i".into(),
+            Self::Exif => "e".into(),
         }
     }
 
@@ -273,6 +279,8 @@ impl Action {
             "s0" => Some(Self::NoResize),
             "f-" => Some(Self::Format(None)),
             "q0" => Some(Self::NoGoal),
+            "i" => Some(Self::Info),
+            "e" => Some(Self::Exif),
             _ => None,
         };
         if simple.is_some() {
@@ -339,7 +347,13 @@ impl Action {
     /// when `keep_by_default`.
     pub fn edit(self, recipe: &mut Recipe, keep_by_default: bool) -> bool {
         match self {
-            Self::Show(_) | Self::Ask(_) | Self::Apply | Self::Close | Self::Pick(_) => {
+            Self::Show(_)
+            | Self::Ask(_)
+            | Self::Apply
+            | Self::Close
+            | Self::Pick(_)
+            | Self::Info
+            | Self::Exif => {
                 return false;
             }
             Self::Rotate => recipe.rotate = recipe.rotate.turned(),
@@ -559,8 +573,9 @@ pub fn keyboard(id: i32, state: &State, view: View, keep_by_default: bool) -> In
                         .into(),
                         Action::Metadata,
                     ),
-                    button("⌨️ Type steps…".into(), Action::Ask(Slot::Steps)),
+                    button("ℹ️ Info".into(), Action::Info),
                 ],
+                vec![button("⌨️ Type steps…".into(), Action::Ask(Slot::Steps))],
                 vec![
                     button("↩️ Reset".into(), Action::Reset),
                     button("❌ Close".into(), Action::Close),
@@ -729,6 +744,14 @@ pub fn picker_keyboard(id: i32, picker: &Picker) -> InlineKeyboardMarkup {
     ])
 }
 
+/// The keyboard under a panel's info, for session `id`.
+pub fn info_keyboard(id: i32) -> InlineKeyboardMarkup {
+    InlineKeyboardMarkup::new([[InlineKeyboardButton::callback(
+        "📋 Full EXIF",
+        Action::Exif.data(id),
+    )]])
+}
+
 /// The keyboard under a result.
 pub fn result_keyboard() -> InlineKeyboardMarkup {
     InlineKeyboardMarkup::new([[InlineKeyboardButton::callback(
@@ -783,6 +806,7 @@ mod tests {
         }
         actions.extend(ImageFormat::OUTPUTS.map(|format| Action::Format(Some(format))));
         actions.extend(Pick::ALL.map(Action::Pick));
+        actions.extend([Action::Info, Action::Exif]);
         actions
     }
 
