@@ -11,6 +11,7 @@ pub mod entries;
 pub mod entry_history;
 pub mod entry_payers;
 pub mod entry_shares;
+pub mod media_sessions;
 pub mod prelude;
 pub mod splitwise_exports;
 pub mod splitwise_links;
