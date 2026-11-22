@@ -1,10 +1,10 @@
-//! `[modules.purifier]`: the purifiers.
+//! `[modules.purifier]`: the purifiers and their schedules.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::keymap;
+use super::{keymap, schedule::Schedule};
 use crate::{
     devices::validate_name,
     settings::{
@@ -13,27 +13,50 @@ use crate::{
     },
 };
 
-pub const RUNTIME_SETTINGS: &[RuntimeSetting] = &[RuntimeSetting::new(
-    "default",
-    "The purifier used when a command names none (optional with a single purifier)",
-)
-.titled("Default purifier")
-.kind(Kind::one_of(
-    Choices::keys_of("modules.purifier.devices"),
-    false,
-    true,
-))];
+pub const RUNTIME_SETTINGS: &[RuntimeSetting] = &[
+    RuntimeSetting::new(
+        "default",
+        "The purifier used when a command names none (optional with a single purifier)",
+    )
+    .titled("Default purifier")
+    .kind(Kind::one_of(
+        Choices::keys_of("modules.purifier.devices"),
+        false,
+        true,
+    )),
+    RuntimeSetting::per_entry(
+        "schedules",
+        "Named schedules; easiest to add with /air schedule add",
+        &Kind::Json,
+    ),
+];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "RawPurifierSettings", into = "RawPurifierSettings")]
 pub struct PurifierSettings {
     default: Option<String>,
     devices: BTreeMap<String, DeviceConfig>,
+    schedules: BTreeMap<String, Schedule>,
 }
 
 impl PurifierSettings {
     pub fn devices(&self) -> &BTreeMap<String, DeviceConfig> {
         &self.devices
+    }
+
+    pub fn schedules(&self) -> &BTreeMap<String, Schedule> {
+        &self.schedules
+    }
+
+    /// Checks a name for a new schedule.
+    pub fn validate_new_schedule_name(&self, name: &str) -> Result<(), String> {
+        validate_name(name)?;
+        if self.schedules.contains_key(name) {
+            return Err(format!(
+                "there is already a schedule `{name}`; remove it first"
+            ));
+        }
+        Ok(())
     }
 
     /// The purifier a command applies to when it names none.
@@ -82,6 +105,7 @@ pub struct DeviceConfig {
 struct RawPurifierSettings {
     default: Option<String>,
     devices: BTreeMap<String, DeviceConfig>,
+    schedules: BTreeMap<String, Schedule>,
 }
 
 impl TryFrom<RawPurifierSettings> for PurifierSettings {
@@ -109,10 +133,20 @@ impl TryFrom<RawPurifierSettings> for PurifierSettings {
                 "the default purifier `{default}` is not configured"
             ));
         }
-        Ok(Self {
+        // Schedules are checked against the purifiers.
+        let mut settings = Self {
             default: raw.default,
             devices: raw.devices,
-        })
+            schedules: BTreeMap::new(),
+        };
+        for (name, schedule) in &raw.schedules {
+            validate_name(name)?;
+            schedule
+                .validate(&settings)
+                .map_err(|error| format!("schedule `{name}`: {error}"))?;
+        }
+        settings.schedules = raw.schedules;
+        Ok(settings)
     }
 }
 
@@ -121,6 +155,7 @@ impl From<PurifierSettings> for RawPurifierSettings {
         Self {
             default: settings.default,
             devices: settings.devices,
+            schedules: settings.schedules,
         }
     }
 }

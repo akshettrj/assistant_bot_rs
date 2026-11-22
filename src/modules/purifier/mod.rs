@@ -8,8 +8,9 @@
 //! - [`keymap`] — what each model's keys mean;
 //! - [`driver`] — the [`PurifierDriver`] interface and the per-purifier pool;
 //! - [`philips`] — the local encrypted CoAP protocol;
-//! - [`panel`] — the control panel and its pickers;
+//! - [`panel`] — the control panel, its pickers and the schedules message;
 //! - [`live`] — when pushed states are shown on the posted panels;
+//! - [`schedule`] — schedules and their grammar;
 //! - [`settings`] — `[modules.purifier]`.
 
 pub mod command;
@@ -19,10 +20,12 @@ pub mod live;
 pub mod model;
 pub mod panel;
 pub mod philips;
+pub mod schedule;
 pub mod settings;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+use chrono::{DateTime, Utc};
 use futures::{StreamExt, future::BoxFuture};
 use teloxide::{
     ApiError, RequestError,
@@ -40,15 +43,20 @@ use self::{
     live::Throttle,
     model::{Capabilities, PurifierChange, PurifierState},
     philips::Reported,
+    schedule::{Schedule, ScheduleCommand},
     settings::{DeviceConfig, PurifierSettings, RUNTIME_SETTINGS},
 };
 use crate::{
     access::AccessPolicy,
     bot::{AssistantBot, MAX_MESSAGE_CHARS, truncate_chars},
     context::AppContext,
-    devices::{TaskGuard, live::Panels},
+    devices::{
+        TaskGuard,
+        live::Panels,
+        schedule::{self as shared, Manage},
+    },
     modules::{HandlerResult, Module, ModuleInfo, UpdateHandler},
-    settings::{ModuleSettings, SnapshotExt},
+    settings::{ModuleSettings, SnapshotExt, actor},
 };
 
 pub const ID: &str = "purifier";
@@ -120,9 +128,13 @@ impl Module for PurifierModule {
         bot: AssistantBot,
         ctx: Arc<AppContext>,
     ) -> Option<BoxFuture<'static, ()>> {
-        Some(Box::pin(
-            Arc::clone(&self.purifiers).watch_purifiers(bot, ctx),
-        ))
+        let purifiers = Arc::clone(&self.purifiers);
+        Some(Box::pin(async move {
+            tokio::join!(
+                Arc::clone(&purifiers).watch_purifiers(bot.clone(), Arc::clone(&ctx)),
+                purifiers.run_schedules(bot, ctx),
+            );
+        }))
     }
 
     fn handler(&self) -> UpdateHandler {
@@ -218,6 +230,14 @@ impl Reply {
     }
 }
 
+/// Who and where a request comes from.
+struct Origin<'a> {
+    ctx: &'a AppContext,
+    /// To refresh the live panels; `None` outside Telegram.
+    bot: Option<&'a AssistantBot>,
+    user: Option<UserId>,
+}
+
 /// The module's state: the drivers and the live panels.
 struct Purifiers {
     pool: DriverPool,
@@ -232,23 +252,27 @@ impl Purifiers {
         }
     }
 
-    /// Runs `request`; `bot` refreshes the live panels (`None` outside
-    /// Telegram).
-    async fn run(&self, ctx: &AppContext, bot: Option<&AssistantBot>, request: Request) -> Reply {
-        let settings = current_settings(ctx);
-        match request.action {
+    async fn run(&self, origin: &Origin<'_>, request: Request) -> Reply {
+        let settings = current_settings(origin.ctx);
+        let action = match request.action {
             Action::Help => return Reply::message(USAGE.to_string()),
             Action::List => return Reply::message(list(&settings)),
-            _ => {}
-        }
+            Action::Schedules => return schedules_reply(origin.ctx, &settings, None),
+            Action::Schedule(command) => {
+                return self.manage_schedule(origin, &settings, command).await;
+            }
+            action => action,
+        };
         let (name, config) = match settings.device(request.purifier.as_deref()) {
             Ok(device) => device,
             Err(problem) => return Reply::error(problem),
         };
         let driver = self.pool.get(name, config).await;
 
-        let reply = match request.action {
-            Action::Help | Action::List => unreachable!("answered above"),
+        let reply = match action {
+            Action::Help | Action::List | Action::Schedules | Action::Schedule(_) => {
+                unreachable!("answered above")
+            }
             Action::Panel | Action::Status => {
                 panel(name, driver.as_ref(), driver.state().await).await
             }
@@ -272,17 +296,144 @@ impl Purifiers {
             },
             Action::Change(change) => apply(name, driver.as_ref(), change).await,
             Action::DisplayPicker | Action::TimerPicker => {
-                picker(name, driver.as_ref(), &request.action).await
+                picker(name, driver.as_ref(), &action).await
             }
         };
+        self.show(origin.bot, &reply).await;
+        reply
+    }
 
+    /// Shows a panel reply on the posted panels too.
+    async fn show(&self, bot: Option<&AssistantBot>, reply: &Reply) {
         if let (Some(bot), Some(purifier), Some(keyboard)) = (bot, &reply.panel_of, &reply.keyboard)
         {
             self.panels
                 .refresh(bot, purifier, &reply.text, keyboard)
                 .await;
         }
-        reply
+    }
+
+    async fn manage_schedule(
+        &self,
+        origin: &Origin<'_>,
+        settings: &PurifierSettings,
+        command: ScheduleCommand,
+    ) -> Reply {
+        let store = &origin.ctx.settings;
+        let key = |name: &str| format!("modules.{ID}.schedules.{name}");
+        let set = |name: &str, schedule: &Schedule| {
+            let key = key(name);
+            let value = serde_json::to_value(schedule).expect("schedules serialize");
+            let actor = actor(origin.user);
+            async move { store.set(&key, value, actor).await }
+        };
+
+        let done = match command {
+            ScheduleCommand::Add { name, schedule } => match set(&name, &schedule).await {
+                Ok(_) => format!("✅ Added {name}"),
+                Err(error) => return Reply::error(error.to_string()),
+            },
+            ScheduleCommand::Manage(Manage::Enable { name, enabled }) => {
+                let mut schedule = settings.schedules()[&name].clone();
+                schedule.enabled = enabled;
+                match set(&name, &schedule).await {
+                    Ok(_) if enabled => format!("✅ Resumed {name}"),
+                    Ok(_) => format!("✅ Paused {name}"),
+                    Err(error) => return Reply::error(error.to_string()),
+                }
+            }
+            ScheduleCommand::Manage(Manage::Remove(name)) => match store.unset(&key(&name)).await {
+                Ok(Some(_)) => format!("✅ Removed {name}"),
+                Ok(None) => {
+                    return Reply::error(format!(
+                        "`{name}` is defined in the config file: remove it there, or pause it"
+                    ));
+                }
+                Err(error) => return Reply::error(error.to_string()),
+            },
+            ScheduleCommand::Manage(Manage::Run(name)) => {
+                match self.run_schedule(origin.bot, settings, &name).await {
+                    Ok((purifier, state)) => {
+                        format!("⚡ Ran {name} → {purifier}: {}", state.summary())
+                    }
+                    Err(error) => return Reply::error(format!("`{name}`: {error}")),
+                }
+            }
+        };
+        schedules_reply(origin.ctx, &current_settings(origin.ctx), Some(&done))
+    }
+
+    /// Runs one schedule now; returns its purifier and the final state.
+    async fn run_schedule(
+        &self,
+        bot: Option<&AssistantBot>,
+        settings: &PurifierSettings,
+        name: &str,
+    ) -> Result<(String, PurifierState), PurifierError> {
+        let schedule = settings
+            .schedules()
+            .get(name)
+            .ok_or_else(|| PurifierError::Unsupported(format!("there is no schedule `{name}`")))?;
+        let (purifier, config) = schedule
+            .purifier(settings)
+            .and_then(|purifier| settings.devices().get_key_value(purifier))
+            .ok_or_else(|| {
+                PurifierError::Unsupported("the schedule's purifier is not configured".into())
+            })?;
+        let driver = self.pool.get(purifier, config).await;
+
+        let change = match schedule
+            .action(settings)
+            .map_err(PurifierError::Unsupported)?
+        {
+            Action::Change(change) => change,
+            Action::Toggle => PurifierChange {
+                on: Some(!driver.state().await?.on),
+                ..Default::default()
+            },
+            _ => unreachable!("schedules only change purifiers"),
+        };
+        let state = driver.apply(change).await?;
+        self.show(
+            bot,
+            &panel(purifier, driver.as_ref(), Ok(state.clone())).await,
+        )
+        .await;
+        Ok((purifier.to_string(), state))
+    }
+
+    /// Runs the schedules as they come due.
+    async fn run_schedules(self: Arc<Self>, bot: AssistantBot, ctx: Arc<AppContext>) {
+        let mut fired: HashMap<String, DateTime<Utc>> = HashMap::new();
+        let mut tick = tokio::time::interval(shared::TICK);
+
+        loop {
+            tick.tick().await;
+            let snapshot = ctx.settings.current();
+            if !snapshot.is_enabled(ID) {
+                continue;
+            }
+            let settings = current_settings(&ctx);
+            let now = Utc::now().with_timezone(&snapshot.config.timezone());
+
+            for (name, occurrence) in shared::due(settings.schedules(), now, &fired) {
+                fired.insert(name.to_string(), occurrence);
+                tracing::info!(schedule = name, "running a purifier schedule");
+
+                let (purifiers, bot, ctx, settings, name) = (
+                    Arc::clone(&self),
+                    bot.clone(),
+                    Arc::clone(&ctx),
+                    settings.clone(),
+                    name.to_string(),
+                );
+                tokio::spawn(async move {
+                    if let Err(error) = purifiers.run_schedule(Some(&bot), &settings, &name).await {
+                        report_failure(&bot, &ctx, &name, &error).await;
+                    }
+                });
+            }
+        }
     }
 
     /// Keeps a watcher per configured purifier while the module is enabled,
@@ -410,6 +561,52 @@ async fn picker(purifier: &str, driver: &dyn PurifierDriver, action: &Action) ->
     }
 }
 
+/// The schedules, under `header` (what was just done) if any.
+fn schedules_reply(ctx: &AppContext, settings: &PurifierSettings, header: Option<&str>) -> Reply {
+    let now = Utc::now().with_timezone(&ctx.settings.current().config.timezone());
+    let list = panel::schedules_text(settings, now);
+    let plain_list = if settings.schedules().is_empty() {
+        "No purifier schedules yet.".to_string()
+    } else {
+        settings
+            .schedules()
+            .iter()
+            .map(|(name, schedule)| {
+                format!(
+                    "{} {name} — {} ({})",
+                    if schedule.enabled { "▶️" } else { "⏸" },
+                    schedule.describe(settings),
+                    shared::next_run(schedule, now)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    Reply {
+        text: header.map_or(list.clone(), |header| {
+            format!("{}\n\n{list}", escape(header))
+        }),
+        plain: format!("{}\n{plain_list}", header.unwrap_or("Purifier schedules:")),
+        keyboard: Some(panel::schedules_keyboard(settings)),
+        failed: false,
+        panel_of: None,
+    }
+}
+
+/// Tells the error logs chat that a schedule failed.
+async fn report_failure(bot: &AssistantBot, ctx: &AppContext, name: &str, error: &PurifierError) {
+    tracing::warn!(schedule = name, %error, "a purifier schedule failed");
+    let chat = ctx.settings.current().config.telegram.error_logs_chat_id;
+    let text = format!(
+        "📅 Purifier schedule {} failed: {}",
+        escape(name),
+        escape(&error.to_string())
+    );
+    if let Err(error) = bot.send_message(chat, text).await {
+        tracing::warn!(%error, "failed to report a purifier schedule's failure");
+    }
+}
+
 /// The model, firmware and filters, in full.
 fn info(purifier: &str, state: &PurifierState) -> String {
     let device = &state.info;
@@ -467,8 +664,13 @@ async fn handle_command(
     ctx: Arc<AppContext>,
 ) -> HandlerResult {
     let Command::Air(args) = command;
+    let origin = Origin {
+        ctx: &ctx,
+        bot: Some(&bot),
+        user: msg.from.as_ref().map(|user| user.id),
+    };
     let reply = match command::parse(&args, &current_settings(&ctx)) {
-        Ok(request) => purifiers.run(&ctx, Some(&bot), request).await,
+        Ok(request) => purifiers.run(&origin, request).await,
         Err(problem) => Reply::error(format!("{problem}\n\n{USAGE}")),
     };
 
@@ -498,8 +700,17 @@ async fn handle_button(
     let settings = current_settings(&ctx);
     let data = query.data.as_deref().unwrap_or_default();
     let message = query.regular_message();
+    let origin = Origin {
+        ctx: &ctx,
+        bot: Some(&bot),
+        user: Some(query.from.id),
+    };
 
     let reply = match panel::parse_callback(data) {
+        Some((panel::NO_PURIFIER, words)) => match command::parse(words, &settings) {
+            Ok(request) => purifiers.run(&origin, request).await,
+            Err(problem) => Reply::error(problem),
+        },
         Some((purifier, _)) if !settings.devices().contains_key(purifier) => {
             Reply::error(format!("{purifier} is no longer configured"))
         }
@@ -512,7 +723,7 @@ async fn handle_button(
                     .track(purifier, message.chat.id, message.id, "");
             }
             match command::parse(&format!("{purifier} {words}"), &settings) {
-                Ok(request) => purifiers.run(&ctx, Some(&bot), request).await,
+                Ok(request) => purifiers.run(&origin, request).await,
                 Err(problem) => Reply::error(problem),
             }
         }
@@ -562,7 +773,12 @@ async fn handle_button(
 pub async fn run_once(ctx: &AppContext, args: &str) -> Result<String, String> {
     let purifiers = Purifiers::new(philips_factory());
     let request = command::parse(args, &current_settings(ctx))?;
-    let reply = purifiers.run(ctx, None, request).await;
+    let origin = Origin {
+        ctx,
+        bot: None,
+        user: None,
+    };
+    let reply = purifiers.run(&origin, request).await;
     if reply.failed {
         Err(reply.plain)
     } else {
@@ -647,7 +863,73 @@ address = "192.168.1.60"
 
     async fn run(purifiers: &Purifiers, ctx: &AppContext, args: &str) -> Reply {
         let request = command::parse(args, &current_settings(ctx)).unwrap();
-        purifiers.run(ctx, None, request).await
+        let origin = Origin {
+            ctx,
+            bot: None,
+            user: Some(UserId(1)),
+        };
+        purifiers.run(&origin, request).await
+    }
+
+    #[tokio::test]
+    async fn schedules_are_added_paused_run_and_removed() {
+        let driver = FakeDriver::new();
+        let (ctx, purifiers) = setup(Arc::clone(&driver)).await;
+
+        let reply = run(&purifiers, &ctx, "schedule add night 23:00 sleep").await;
+        assert!(!reply.failed, "{}", reply.plain);
+        assert!(reply.plain.starts_with("✅ Added night"), "{}", reply.plain);
+        let settings = current_settings(&ctx);
+        assert_eq!(settings.schedules()["night"].action, "sleep");
+
+        run(&purifiers, &ctx, "schedule night pause").await;
+        assert!(!current_settings(&ctx).schedules()["night"].enabled);
+        let list = run(&purifiers, &ctx, "schedules").await;
+        assert!(
+            list.plain
+                .contains("⏸ night — 23:00 daily · sleep (paused)"),
+            "{}",
+            list.plain
+        );
+
+        let ran = run(&purifiers, &ctx, "schedule night run").await;
+        assert!(
+            ran.plain.starts_with("⚡ Ran night → bedroom: on, sleep"),
+            "{}",
+            ran.plain
+        );
+        assert_eq!(driver.current().preset, Some(Known::Is(Preset::Sleep)));
+
+        run(&purifiers, &ctx, "schedule night remove").await;
+        assert!(current_settings(&ctx).schedules().is_empty());
+    }
+
+    #[tokio::test]
+    async fn schedules_from_the_config_file_stay() {
+        let config = format!(
+            "{CONFIG}\n[modules.purifier.schedules.night]\nat = \"23:00\"\naction = \"sleep\"\n"
+        );
+        let driver = FakeDriver::new();
+        let factory: DriverFactory = {
+            let driver = Arc::clone(&driver);
+            Arc::new(move |_| Arc::clone(&driver) as Arc<dyn PurifierDriver>)
+        };
+        let ctx = context(
+            &config,
+            vec![Arc::new(PurifierModule::with_factory(Arc::clone(&factory)))],
+        )
+        .await;
+        let purifiers = Purifiers::new(factory);
+
+        let reply = run(&purifiers, &ctx, "schedule night remove").await;
+        assert!(reply.failed);
+        assert!(reply.plain.contains("config file"), "{}", reply.plain);
+        assert!(
+            purifiers
+                .run_schedule(None, &current_settings(&ctx), "nope")
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

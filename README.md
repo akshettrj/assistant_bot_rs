@@ -344,6 +344,19 @@ and the timer. Every button is also a text command:
 /air bedroom turbo                    with several purifiers, name one first
 ```
 
+Schedules run `/air` actions at a time of day, like the lights':
+
+```
+/air schedule add night 23:00 sleep
+/air schedule add morning 07:30 weekdays auto
+/air schedule add nap 14:00 weekends timer 2h
+/air schedules                      list them, with pause/resume/run buttons
+/air schedule night pause | resume | run | remove
+```
+
+They're runtime settings (`modules.purifier.schedules.<name>`); a failed run
+is reported to the error logs chat.
+
 Posted panels follow the purifier, also when it's changed from its buttons or
 the app. The purifier reports about once a second while the air changes, so
 the readings alone refresh a panel at most every 2 minutes; the controls and

@@ -129,6 +129,17 @@ address = "192.168.1.60"
 # Optional: the key map (ac0950), detected from the model if unset.
 # model = "ac0950"
 
+# Runtime. Schedules run /air actions at a time of day; easiest to manage with
+# `/air schedule add|pause|resume|run|remove` and `/air schedules`.
+[modules.purifier.schedules.night]
+at = "23:00"
+# daily (default), weekdays, weekends, mon,wed,fri or mon-fri.
+days = "daily"
+# /air words: a preset, on/off, lock, display <x>, timer <hours>…
+action = "sleep"
+# Optional: the purifier; the default one if unset.
+# purifier = "bedroom"
+
 # Shared trip expenses (/trip, /spent): who paid, who owes, and settling up.
 # Allow it in a group with `telegram.allowed_chats.trips = [<group id>]`.
 [modules.trips]

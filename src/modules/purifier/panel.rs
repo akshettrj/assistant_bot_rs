@@ -4,6 +4,8 @@
 //! A button's callback data is `air:<purifier>:<command words>`, parsed with
 //! the same grammar as `/air` (see [`super::command`]).
 
+use chrono::DateTime;
+use chrono_tz::Tz;
 use teloxide::{
     types::{InlineKeyboardButton, InlineKeyboardMarkup},
     utils::html::{bold, escape},
@@ -13,10 +15,14 @@ use super::{
     ID,
     driver::PurifierResult,
     model::{Capabilities, Display, Known, Preset, PurifierState, Timer},
+    settings::PurifierSettings,
 };
-use crate::modules::settings::settings_button;
+use crate::{devices::schedule::next_run, modules::settings::settings_button};
 
 pub const CALLBACK_PREFIX: &str = "air:";
+/// Stands for "no purifier" in callback data, for buttons such as the
+/// schedules'.
+pub const NO_PURIFIER: &str = "-";
 
 /// The timers offered by the picker, in hours (those the model allows).
 const TIMER_CHOICES: &[u8] = &[1, 2, 4, 8, 12];
@@ -126,11 +132,59 @@ pub fn keyboard(
     }
 
     rows.push(
-        std::iter::once(button("ℹ️ Info", "info"))
-            .chain(settings_button(ID))
-            .collect(),
+        [
+            button("ℹ️ Info", "info"),
+            button("📅 Schedules", "schedules"),
+        ]
+        .into_iter()
+        .chain(settings_button(ID))
+        .collect(),
     );
     InlineKeyboardMarkup::new(rows)
+}
+
+/// The list of schedules, with their next run.
+pub fn schedules_text(settings: &PurifierSettings, now: DateTime<Tz>) -> String {
+    let mut text = format!(
+        "📅 {} ({})",
+        bold("Purifier schedules"),
+        escape(now.timezone().name())
+    );
+    if settings.schedules().is_empty() {
+        text.push_str(&escape(
+            "\n\nNone yet. Add one with e.g.\n/air schedule add night 23:00 sleep\n/air schedule \
+             add morning 07:30 weekdays auto",
+        ));
+        return text;
+    }
+    for (name, schedule) in settings.schedules() {
+        text.push_str(&format!(
+            "\n\n{} {} — {}\n{}",
+            if schedule.enabled { "▶️" } else { "⏸" },
+            bold(&escape(name)),
+            escape(&schedule.describe(settings)),
+            escape(&next_run(schedule, now)),
+        ));
+    }
+    text
+}
+
+/// Pause/resume and run buttons for every schedule.
+pub fn schedules_keyboard(settings: &PurifierSettings) -> InlineKeyboardMarkup {
+    let button = |label: String, words: String| button(NO_PURIFIER, &label, &words);
+    InlineKeyboardMarkup::new(settings.schedules().iter().map(|(name, schedule)| {
+        vec![
+            if schedule.enabled {
+                button(format!("⏸ Pause {name}"), format!("schedule {name} pause"))
+            } else {
+                button(
+                    format!("▶️ Resume {name}"),
+                    format!("schedule {name} resume"),
+                )
+            },
+            button(format!("⚡ Run {name}"), format!("schedule {name} run")),
+        ]
+    }))
 }
 
 /// The display's choices, and a way back to the panel.
@@ -270,6 +324,26 @@ mod tests {
                     .unwrap_or_else(|error| panic!("{data}: {error}"));
                 assert!(data.len() <= 64, "{data} is too long for Telegram");
             }
+        }
+    }
+
+    #[test]
+    fn schedule_buttons_are_valid_commands() {
+        let settings: PurifierSettings = serde_json::from_value(json!({
+            "devices": {"bedroom": {"address": "a"}},
+            "schedules": {
+                "a-long-schedule-name": {"at": "23:00", "action": "sleep"},
+                "morning": {"at": "07:30", "action": "auto", "enabled": false},
+            },
+        }))
+        .unwrap();
+        let data = callbacks(&schedules_keyboard(&settings));
+        assert_eq!(data.len(), 4);
+        for data in data {
+            let (purifier, words) = parse_callback(&data).unwrap();
+            assert_eq!(purifier, NO_PURIFIER);
+            command::parse(words, &settings).unwrap_or_else(|error| panic!("{data}: {error}"));
+            assert!(data.len() <= 64, "{data} is too long for Telegram");
         }
     }
 

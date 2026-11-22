@@ -354,7 +354,8 @@ Each phase ends with a pause for testing on the real purifier.
 5. ✓ **Panel**: buttons, the display and timer pickers, live panels with the
    readings' throttle (`live.rs`; the bands are constants for now, a setting
    with the rules).
-6. **Schedules**.
+6. ✓ **Schedules**: `/air schedule …` and the schedules message; when they're
+   due and their grammar are shared with the lights (`devices::schedule`).
 7. **Rules and alerts**.
 8. **Docs**: README (done for `/air`), `config.example.toml`.
 
