@@ -50,7 +50,8 @@ Slots, each used at most once, always applied in this order:
      **smart** (libvips' `smartcrop --interesting attention`);
    - an exact rectangle, `800x600+120+40`, in pixels of the rotated image;
    - edges trimmed by percentage, `top 10% bottom 5%`;
-   - `trim`: uniform borders and letterboxing removed (`find_trim`);
+   - `trim`: uniform borders and letterboxing removed (`find_trim`, against
+     the top left pixel's colour: it would take white);
    - a rectangle chosen with the picker (below).
 4. **resize**: the longest side (`1080`), a percentage (`50%`), or `WxH`,
    fitted inside (the default) or filling and cropping (`fill`). Never
@@ -104,9 +105,12 @@ past Telegram's 4096 characters.
 - Images sent as files are used as they are. Photos are accepted with a note:
   "Telegram compressed this photo; send it as a file for the original
   quality."
-- Animated GIF and WebP stay animated when the output can animate (GIF, WebP,
-  AVIF), else the first frame is used, with a note. Animated crops are done
-  per frame (to check in the engine spike).
+- Animated GIF and WebP stay animated when the output can animate (GIF and
+  WebP: libvips' AVIF saver writes stills), else the first frame is used,
+  with a note. An animation is split into its frames, each gets the same
+  steps, and they are joined again (`arrayjoin`), which keeps the delays and
+  the loop count. Smart crops look at the first frame, so every frame is
+  cropped alike.
 - SVG is rasterized, with external loads turned off. TIFF works; camera RAW
   (nixpkgs' libvips has libraw) and video are out of the first version.
 - `max_pixels` (100 MP) is checked from the header, before decoding.
@@ -152,11 +156,17 @@ pages and camera RAW later.
 
 - `tool.rs`: a `Runner` for external programs: the program from
   `tools.<name>` (default: found on `PATH`), an empty temporary directory,
-  `env_clear` (only `PATH` kept, plus `VIPS_BLOCK_UNTRUSTED=1`: nixpkgs'
-  libvips falls back to ImageMagick and other loaders not meant for untrusted
-  files), stdout and stderr captured, `timeout`,
-  `kill_on_drop`, and a semaphore of `max_concurrent` jobs shared by every
-  kind. A missing program is an error naming the setting.
+  `env_clear` (only `PATH` kept), stdout and stderr captured, `timeout`,
+  `kill_on_drop`. `Jobs` lets `max_concurrent` jobs run at once, shared by
+  every kind and read on each start, so a change applies to the next job. A
+  missing program is an error naming the setting.
+- **Loaders**: nixpkgs' libvips falls back to ImageMagick (and other
+  loaders not meant for untrusted files) for what it doesn't recognize.
+  `VIPS_BLOCK_UNTRUSTED` would also block libvips' own `.v` files and the
+  SVG and JPEG XL loaders, so instead the format is recognized from the
+  bytes in Rust, unknown files are refused, and each file is decoded with
+  its own format's loader by name (`vips jpegload …`), never by libvips'
+  guess.
 - `ImageEngine` trait: `probe`, `render(recipe, inputs) → outputs`,
   `preview(crop)`, `exif`. `Vips` implements it with `vips`, `vipsheader`,
   `oxipng` and `exiftool`; `FakeImageEngine` records calls for the tests.
@@ -238,11 +248,13 @@ the same tools.
 
 Each phase ends with a pause for testing on Telegram.
 
-1. **Engine**: `Runner`, `Kind`, `ImageEngine` + `Vips` (probe, render), the
-   cache; a spike on animated crops.
-2. **Recipe**: slots, grammar, canonical command, geometry, target-size
-   search.
-3. **`/img <steps>`**: download, render, reply with the result.
+1. **Engine** (done): `Sandbox`, `Jobs`, `Kind`, `ImageEngine` + `Vips`
+   (probe, render), the cache. Animated crops work per frame.
+2. **Recipe** (done): slots, grammar, canonical command, geometry,
+   target-size search.
+3. **`/img <steps>`** (done): download, render, reply with the result. The
+   dev shell, `checks.tests`, the README and `config.example.toml` got their
+   parts early; the NixOS options remain for phase 7.
 4. **Panel**: sessions table, the panel and its slot menus, private-chat
    panels.
 5. **Crop picker**: preview rendering, nudges, buffering.

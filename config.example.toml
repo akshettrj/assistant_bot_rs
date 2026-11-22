@@ -137,6 +137,42 @@ auto_rates = true
 [modules.trips.categories]
 # visa = "🛂 Visa"
 
+# Image work (/img): convert, compress, crop, resize and rotate, with libvips
+# (`vips` and `vipsheader`) and, for smaller PNGs, oxipng. They must be on the
+# PATH (the NixOS module and the dev shell provide them), or set below.
+# Allow it with `telegram.allowed_users.media = [<user id>]`.
+[modules.media]
+# Runtime. At most this many files are processed at once; the others wait.
+max_concurrent = 2
+# The largest image accepted, in pixels (all its frames together), checked
+# before the image is decoded.
+max_pixels = 100_000_000
+# How long libvips may take on one step, in seconds.
+timeout_secs = 60
+# Where downloaded files are kept, so that working on one again doesn't
+# download it again. By default systemd's CACHE_DIRECTORY, else
+# ~/.cache/assistant_bot_rs/media.
+# cache_dir = "/var/cache/assistant-bot/media"
+# How much the cache keeps, in megabytes; the least recently used go first.
+cache_size_mb = 500
+
+# How results are written when `/img` doesn't say.
+[modules.media.defaults]
+# Runtime. Each format's quality, 1 to 100.
+jpeg_quality = 85
+webp_quality = 80
+avif_quality = 50
+jxl_quality = 75
+# Runtime. Whether results keep their EXIF, GPS and XMP metadata. Either way
+# the colour profile is kept and the EXIF orientation applied.
+keep_metadata = false
+
+# The programs, if they aren't on the PATH.
+[modules.media.tools]
+# vips = "/opt/vips/bin/vips"
+# vipsheader = "/opt/vips/bin/vipsheader"
+# oxipng = "/usr/local/bin/oxipng"
+
 # The AI that reads messages (e.g. "dinner 2400, Ann and I split it" becomes a
 # draft expense to check), without tools. With an API key it calls the Claude
 # API; else, with a token, it runs the Claude Code CLI (`claude`, which must be

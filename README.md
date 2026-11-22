@@ -192,6 +192,7 @@ settings change.
 | `general`  | `/start`, `/help`, `/id`                                   | everyone   |
 | `lights`   | `/light`                                                   | restricted |
 | `trips`    | `/trip`, `/spent`, `/ai`, `/balance`, `/settle`, `/export` | restricted |
+| `media`    | `/img`                                                     | restricted |
 | `settings` | `/config`                                                  | owner only |
 
 ### Lights
@@ -453,6 +454,49 @@ add so many expenses a day: an export that hits the limit stops, keeps what it
 did, and carries on when run again. Moving a trip to another group offers to
 delete its expenses from the old one.
 
+### Media
+
+`/img` converts, compresses, crops, resizes and rotates images. Reply to an
+image with `/img` and what to do, or send it with that as its caption:
+
+```
+/img webp q80                       convert, at a quality
+/img jpg 500kb                      the best quality under a size
+/img crop 1:1 smart 1080 webp       a square around what matters, 1080 px
+/img crop 16:9 | crop 800x600 | crop 800x600+120+40
+/img crop top 10% bottom 5%        trim edges by percent
+/img crop trim                      remove uniform borders
+/img 50% | 2048 | 800x600 fill      resize: never bigger unless `up`
+/img rotate 90 flip h               turn and mirror
+/img keep-meta | strip              keep the EXIF (and GPS), or not
+```
+
+Steps may come in any order: they are always applied as orient, rotate and
+flip, crop, resize, then encode, and the image is encoded once, at the end.
+The result comes back as a file (Telegram doesn't compress those), captioned
+with what changed and the command that does it again:
+`1.8 MB → 214 KB (−88%) · 1080×1080 WebP q80`.
+
+- Formats: JPEG, PNG, WebP, GIF, AVIF, HEIC, JPEG XL, TIFF and SVG in; JPEG,
+  PNG, WebP, AVIF, JPEG XL and GIF out. The input's format is kept unless
+  another is asked (HEIC becomes JPEG). Animated GIFs and WebPs stay animated
+  as GIF or WebP.
+- Metadata is stripped by default (EXIF, GPS, XMP), keeping the colour
+  profile; the EXIF orientation is applied first. `keep-meta`, or
+  `modules.media.defaults.keep_metadata`, keeps it.
+- Send images as files: a photo has already been compressed by Telegram (the
+  bot says so). Files are limited to 20 MB in and 50 MB out by Telegram's Bot
+  API.
+- The work is done by [libvips](https://www.libvips.org) (`vips`,
+  `vipsheader`) and, for PNGs, [oxipng](https://github.com/oxipng/oxipng),
+  which the dev shell provides. They run in an empty directory with none of
+  the bot's environment, a time limit (`timeout_secs`) and at most
+  `max_concurrent` files at once. Each file is read with its own format's
+  loader, recognized from its bytes, so libvips never hands one to
+  ImageMagick. Downloads are cached on disk (`cache_dir`, `cache_size_mb`).
+
+The design is in [docs/plans/media.md](docs/plans/media.md).
+
 ## AI
 
 Modules can read what people write with a language model, Claude, in one of
@@ -509,6 +553,8 @@ src/
 │   ├── trips/                /trip, /spent: shared trip expenses; pure money
 │   │                         logic (money, ledger, draft), service, telegram/,
 │   │                         splitwise/ (the export)
+│   ├── media/                /img: image work with libvips; pure recipes and
+│   │                         geometry, a sandboxed tool runner, a disk cache
 │   └── settings.rs           /config: mounts the panel with the bot's hooks
 └── db/                       connection, entities, repositories
 migration/                    SeaORM migrations (workspace member)
