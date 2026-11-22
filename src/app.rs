@@ -6,7 +6,7 @@ use anyhow::Context as _;
 
 use crate::{
     bot,
-    cli::{Cli, Command},
+    cli::{AirCommand, Cli, Command},
     config::AssistantConfig,
     context::AppContext,
     db, modules,
@@ -67,12 +67,25 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        Command::Air(command) => {
+            let ctx = cli_context(&config, source, registry).await?;
+            match command {
+                AirCommand::Raw { purifier } => {
+                    let raw = modules::purifier::raw_once(&ctx, purifier.as_deref())
+                        .await
+                        .map_err(|error| anyhow::anyhow!(error))?;
+                    println!("{raw}");
+                    Ok(())
+                }
+                AirCommand::Watch { purifier } => {
+                    modules::purifier::watch_once(&ctx, purifier.as_deref())
+                        .await
+                        .map_err(|error| anyhow::anyhow!(error))
+                }
+            }
+        }
         Command::Light { args } => {
-            let db = connect_and_migrate(&config).await?;
-            let settings = settings::load(source, db.clone(), Arc::clone(&registry), None)
-                .await
-                .context("failed to load the runtime settings")?;
-            let ctx = AppContext::new(settings, db, registry);
+            let ctx = cli_context(&config, source, registry).await?;
 
             // Terminal-only commands.
             let light = args.get(1).map(String::as_str);
@@ -117,6 +130,20 @@ async fn connect(config: &AssistantConfig) -> anyhow::Result<sea_orm::DatabaseCo
     db::connect(&config.database)
         .await
         .context("failed to connect to the database")
+}
+
+/// The context of a command that works on the devices from the terminal
+/// (`light`, `air`), without a bot.
+async fn cli_context(
+    config: &AssistantConfig,
+    source: impl botconf::BaseSource,
+    registry: Arc<ModuleRegistry>,
+) -> anyhow::Result<Arc<AppContext>> {
+    let db = connect_and_migrate(config).await?;
+    let settings = settings::load(source, db.clone(), Arc::clone(&registry), None)
+        .await
+        .context("failed to load the runtime settings")?;
+    Ok(AppContext::new(settings, db, registry))
 }
 
 /// Connects, then applies the pending migrations unless disabled.

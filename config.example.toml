@@ -114,6 +114,21 @@ fade = "15m"
 # Paused schedules stay configured but don't run.
 enabled = false
 
+# Air purifiers: Philips Wi-Fi ones with local CoAP (e.g. the AC0950),
+# controlled over the LAN; the Air+ app is only needed for the Wi-Fi setup.
+# Don't run another local integration (e.g. Home Assistant's) alongside: the
+# purifier serves one client at a time. `air raw` and `air watch` on the
+# command line show what a purifier reports.
+[modules.purifier]
+# Runtime. The purifier used when a command names none (optional with one).
+# default = "bedroom"
+
+[modules.purifier.devices.bedroom]
+# A DHCP reservation for the purifier keeps this stable.
+address = "192.168.1.60"
+# Optional: the key map (ac0950), detected from the model if unset.
+# model = "ac0950"
+
 # Shared trip expenses (/trip, /spent): who paid, who owes, and settling up.
 # Allow it in a group with `telegram.allowed_chats.trips = [<group id>]`.
 [modules.trips]

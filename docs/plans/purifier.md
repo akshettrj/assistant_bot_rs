@@ -52,9 +52,11 @@ Ported from `aioairctrl` (betaboon's original and kongo09's fork) and
 `philips-airctrl` (tinkerologie); no Rust crate exists.
 
 - **Transport**: CoAP over UDP 5683, every request non-confirmable. Messages
-  are encoded with `coap-lite`; the socket is plain tokio UDP. The client
-  must not drop messages it thinks are duplicates (the device reuses message
-  IDs).
+  are encoded by a small codec of our own (`coap.rs`: header, token,
+  Uri-Path, Observe, Max-Age, payload), as `coap-lite` would be a dependency
+  for a few dozen lines; the socket is plain tokio UDP. The client must not
+  drop messages it thinks are duplicates (the device reuses message IDs),
+  and acknowledges confirmable ones.
 - **Sync**: POST `/sys/dev/sync` with 8 random uppercase hex characters; the
   reply is the device's counter, 8 hex characters.
 - **Encryption**: before each request the 32-bit counter is incremented; the
@@ -72,8 +74,8 @@ Ported from `aioairctrl` (betaboon's original and kongo09's fork) and
   "", …keys}}}`; the reply is plain JSON, `{"status": "success"}`.
   Anything else: re-sync and retry, at most 3 times.
 
-Crates: `coap-lite`, `aes`, `cbc`, `md-5`, `sha2`, `hex` (all pure Rust, no
-system libraries).
+Crates: `aes`, `cbc`, `md-5`, `sha2`, `hex` (all pure Rust, no system
+libraries; all but `cbc` were already in the lock file, through `rustuya`).
 
 ### Reliability
 
@@ -92,7 +94,9 @@ The integrations agree on how these devices misbehave:
   are logged and skipped, not treated as a disconnection.
 - **Silent status reads.** Some firmware never answers a one-off read and
   only pushes on a change. If the first observation gets no frame within
-  12 s, the driver "nudges" it with a no-op write (the current power value).
+  12 s, the connection registers again. If the spike shows that isn't
+  enough, a no-op write (tinkerologie's "nudge") is the next step; it needs
+  a known value to write, which a fresh connection doesn't have.
 - **Clean teardown.** A connection is shut down once, by its owner task;
   rebuilding after a failure never closes the old socket twice (the bug
   philips-airctrl 1.5.0 fixed).
@@ -284,7 +288,7 @@ src/modules/purifier/
   driver.rs           PurifierDriver, FakePurifier
   philips/
     crypto.rs         key derivation, AES-CBC, frames, digest       pure
-    coap.rs           messages over coap-lite: sync, observe, control
+    coap.rs           the CoAP messages                              pure
     connection.rs     the per-device task: socket, renewal, watchdog, retries
     mod.rs            PhilipsPurifier: PurifierDriver
   panel.rs            panel, menus, callbacks
@@ -295,18 +299,24 @@ src/cli.rs            `air`
 
 ## Testing
 
-- **Crypto**: vectors captured once from `aioairctrl` (a sync counter, a
-  plaintext, its frame), checked in as constants; frames round-trip; a
-  flipped character fails the digest.
+- **Crypto**: vectors computed independently with coreutils' `md5sum` and
+  `sha256sum` and OpenSSL's `enc -aes-128-cbc` (a counter, a plaintext, its
+  frame), checked in as constants; frames round-trip; a flipped character
+  fails the digest.
+- **CoAP**: hand-encoded messages against RFC 7252's layout; every message
+  round-trips (property).
 - **Key map**: the AC0950/60 dump above (without its device ids) decodes to
   the expected state; every change encodes to the keys the integrations
   write; unknown keys survive in the raw state; properties: decode ∘ encode
   is the identity on the writable fields.
-- **Connection**: a fake purifier on a localhost UDP socket (`FakeDevice`)
-  speaking the real protocol, with knobs to stop pushing, ignore status
-  reads, corrupt a frame, reject a write or reuse message IDs; tests on
-  tokio's paused clock that the driver renews, nudges, rebuilds after
-  3 × Max-Age, skips bad frames and retries writes after a re-sync.
+- **Connection**: a fake purifier (`FakePurifier`) speaking the real
+  protocol over an in-memory datagram link (the connection is generic over
+  a `Dialer`/`Socket`, UDP in production), with knobs to go silent, ignore
+  registrations, corrupt a frame, refuse writes or send confirmable
+  notifications; tests on tokio's paused clock (deterministic: no real
+  sockets racing the clock) that the connection renews, asks again,
+  rebuilds after 3 × Max-Age, skips bad frames, acknowledges and retries
+  writes after a re-sync.
 - **Rules**: properties: a boost/calm pair fires at most once per crossing;
   nothing fires during a manual hold or quiet hours; evaluation only
   depends on its inputs.

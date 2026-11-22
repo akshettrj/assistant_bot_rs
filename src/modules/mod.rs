@@ -18,6 +18,7 @@
 pub mod general;
 pub mod lights;
 pub mod media;
+pub mod purifier;
 mod registry;
 pub mod settings;
 pub mod trips;
@@ -101,6 +102,7 @@ pub fn builtin() -> Vec<Arc<dyn Module>> {
     vec![
         Arc::new(general::GeneralModule),
         Arc::new(lights::LightsModule::new()),
+        Arc::new(purifier::PurifierModule),
         Arc::new(trips::TripsModule::new()),
         // After trips, which reads images captioned `/ai`.
         Arc::new(media::MediaModule::new()),

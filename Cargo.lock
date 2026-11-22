@@ -338,18 +338,22 @@ dependencies = [
 name = "assistant_bot_rs"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "anyhow",
  "arc-swap",
  "base64 0.22.1",
  "botconf",
  "botconf-telegram",
+ "cbc",
  "chrono",
  "chrono-tz",
  "clap",
  "figment",
  "futures",
+ "hex",
  "humantime",
  "iana-time-zone",
+ "md-5",
  "migration",
  "proptest",
  "reqwest",
@@ -358,6 +362,7 @@ dependencies = [
  "sea-orm",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "teloxide",
  "tempfile",
  "thiserror",
@@ -615,6 +620,15 @@ name = "bytes"
 version = "1.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
+
+[[package]]
+name = "cbc"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce2dc9ee5f88d11e0beb842c88b33c8a5cf0d1329c4b19494af42b07dbfe8896"
+dependencies = [
+ "cipher",
+]
 
 [[package]]
 name = "cc"
