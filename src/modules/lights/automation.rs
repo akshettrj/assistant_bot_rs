@@ -15,10 +15,13 @@ use super::{
     schedule::{self, Schedule},
     settings::{DeviceConfig, LightsSettings},
 };
-use crate::{bot::AssistantBot, context::AppContext, devices::TaskGuard, settings::SnapshotExt};
+use crate::{
+    bot::AssistantBot,
+    context::AppContext,
+    devices::{TaskGuard, schedule::TICK as SCHEDULER_TICK},
+    settings::SnapshotExt,
+};
 
-/// How often schedules are checked (and so how late they may run).
-const SCHEDULER_TICK: Duration = Duration::from_secs(15);
 /// How often the watched lights are reconciled with the config.
 const WATCHER_TICK: Duration = Duration::from_secs(30);
 /// The shortest time between two brightness steps of a fade.

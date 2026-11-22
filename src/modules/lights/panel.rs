@@ -17,7 +17,7 @@ use super::{
     scenes,
     settings::LightsSettings,
 };
-use crate::modules::settings::settings_button;
+use crate::{devices::schedule::next_run, modules::settings::settings_button};
 
 pub const CALLBACK_PREFIX: &str = "light:";
 /// Stands for "no light" in callback data, for buttons such as the
@@ -60,14 +60,7 @@ pub fn schedules_text(settings: &LightsSettings, now: DateTime<Tz>) -> String {
     }
 
     for (name, schedule) in settings.schedules() {
-        let status = if schedule.enabled {
-            schedule.recurrence().next(now).map_or_else(
-                || "never".to_string(),
-                |next| format!("next {}", next.format("%a %d %b %H:%M")),
-            )
-        } else {
-            "paused".to_string()
-        };
+        let status = next_run(schedule, now);
         text.push_str(&format!(
             "\n\n{} {} — {}\n{}",
             if schedule.enabled { "▶️" } else { "⏸" },

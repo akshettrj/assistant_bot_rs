@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, time::Duration};
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
@@ -12,10 +12,10 @@ use super::{
     model::{Brightness, LightChange},
     settings::LightsSettings,
 };
-use crate::scheduling::{DurationSpec, Recurrence, TimeOfDay, Weekdays, format_duration};
-
-/// How late a schedule may still run (e.g. after a restart).
-pub const GRACE: TimeDelta = TimeDelta::minutes(2);
+use crate::{
+    devices::schedule::{self as shared, Manage, Scheduled, Words},
+    scheduling::{DurationSpec, Recurrence, TimeOfDay, Weekdays, format_duration},
+};
 
 const MIN_FADE: Duration = Duration::from_secs(10);
 const MAX_FADE: Duration = Duration::from_secs(2 * 60 * 60);
@@ -44,6 +44,16 @@ pub struct Schedule {
 
 fn enabled_by_default() -> bool {
     true
+}
+
+impl Scheduled for Schedule {
+    fn recurrence(&self) -> Recurrence {
+        Schedule::recurrence(self)
+    }
+
+    fn is_enabled(&self) -> bool {
+        self.enabled
+    }
 }
 
 impl Schedule {
@@ -161,17 +171,14 @@ pub fn parse_command(
     const USAGE: &str = "use `schedule add <name> <HH:MM> [days] <action> [fade <duration>]` or \
                          `schedule <name> pause|resume|run|remove`";
 
-    match words {
-        ["add", name, at, rest @ ..] => {
-            let name = name.to_ascii_lowercase();
-            let at: TimeOfDay = at.parse()?;
-
-            let (days, mut rest) = match rest.split_first() {
-                Some((days, rest)) if days.parse::<Weekdays>().is_ok() => {
-                    (days.parse()?, rest.to_vec())
-                }
-                _ => (Weekdays::DAILY, rest.to_vec()),
-            };
+    let known: Vec<_> = settings.schedules().keys().map(String::as_str).collect();
+    match shared::parse(words, &known, USAGE)? {
+        Words::Add(shared::Added {
+            name,
+            at,
+            days,
+            mut rest,
+        }) => {
             let fade = match rest.as_slice() {
                 [.., "fade", duration] => {
                     let duration = DurationSpec::try_from(duration.to_string())?;
@@ -196,57 +203,21 @@ pub fn parse_command(
             schedule.validate(settings)?;
             Ok(ScheduleCommand::Add { name, schedule })
         }
-        [name, verb] => {
-            let name = name.to_ascii_lowercase();
-            if !settings.schedules().contains_key(&name) {
-                return Err(unknown_schedule(&name, settings));
-            }
-            match verb.to_ascii_lowercase().as_str() {
-                "pause" | "off" | "disable" => Ok(ScheduleCommand::Enable {
-                    name,
-                    enabled: false,
-                }),
-                "resume" | "on" | "enable" => Ok(ScheduleCommand::Enable {
-                    name,
-                    enabled: true,
-                }),
-                "run" | "now" => Ok(ScheduleCommand::Run(name)),
-                "remove" | "delete" => Ok(ScheduleCommand::Remove(name)),
-                _ => Err(USAGE.into()),
-            }
+        Words::Manage(Manage::Enable { name, enabled }) => {
+            Ok(ScheduleCommand::Enable { name, enabled })
         }
-        _ => Err(USAGE.into()),
+        Words::Manage(Manage::Run(name)) => Ok(ScheduleCommand::Run(name)),
+        Words::Manage(Manage::Remove(name)) => Ok(ScheduleCommand::Remove(name)),
     }
 }
 
-fn unknown_schedule(name: &str, settings: &LightsSettings) -> String {
-    let known: Vec<_> = settings.schedules().keys().map(String::as_str).collect();
-    if known.is_empty() {
-        format!("there is no schedule `{name}` (none are configured)")
-    } else {
-        format!("there is no schedule `{name}`; known: {}", known.join(", "))
-    }
-}
-
-/// The schedules to run now: enabled, with an occurrence in the last
-/// [`GRACE`] that hasn't run yet (per `fired`, which maps a schedule to its
-/// last run occurrence).
+/// The schedules to run now (see [`shared::due`]).
 pub fn due<'a>(
     settings: &'a LightsSettings,
     now: DateTime<Tz>,
     fired: &HashMap<String, DateTime<Utc>>,
 ) -> Vec<(&'a str, DateTime<Utc>)> {
-    settings
-        .schedules()
-        .iter()
-        .filter(|(_, schedule)| schedule.enabled)
-        .filter_map(|(name, schedule)| {
-            let occurrence = schedule.recurrence().previous(now)?.with_timezone(&Utc);
-            let recent = now.with_timezone(&Utc) - occurrence <= GRACE;
-            let new = fired.get(name).is_none_or(|last| *last < occurrence);
-            (recent && new).then_some((name.as_str(), occurrence))
-        })
-        .collect()
+    shared::due(settings.schedules(), now, fired)
 }
 
 #[cfg(test)]

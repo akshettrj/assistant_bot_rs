@@ -2,11 +2,13 @@
 //! share:
 //! - [`pool`] — one driver per configured device;
 //! - [`live`] — keeping posted control panels up to date;
+//! - [`schedule`] — when schedules are due, and their grammar;
 //! - [`validate_name`] — the names of devices, presets and schedules;
 //! - [`TaskGuard`] — background work that ends with its owner.
 
 pub mod live;
 pub mod pool;
+pub mod schedule;
 
 use tokio::task::AbortHandle;
 
