@@ -356,7 +356,12 @@ Each phase ends with a pause for testing on the real purifier.
    with the rules).
 6. ✓ **Schedules**: `/air schedule …` and the schedules message; when they're
    due and their grammar are shared with the lights (`devices::schedule`).
-7. **Rules and alerts**.
+7. ✓ **Rules and alerts** (`rules.rs`, `alerts.rs`, both pure, fed by the
+   watcher). Two simplifications of the design above: instead of `between
+   … only` rules blocking the others, each rule has its own optional
+   `between` window (keep nights quiet by giving the boost rules a day
+   window); and alerts go to the owner, with no `alert_chat` setting, and
+   the bands stay constants.
 8. **Docs**: README (done for `/air`), `config.example.toml`.
 
 ## Later

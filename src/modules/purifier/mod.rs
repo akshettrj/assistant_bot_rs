@@ -11,8 +11,11 @@
 //! - [`panel`] — the control panel, its pickers and the schedules message;
 //! - [`live`] — when pushed states are shown on the posted panels;
 //! - [`schedule`] — schedules and their grammar;
+//! - [`rules`] — rules acting on the air, and their engine;
+//! - [`alerts`] — filters, errors and silence worth a message;
 //! - [`settings`] — `[modules.purifier]`.
 
+pub mod alerts;
 pub mod command;
 pub mod driver;
 pub mod keymap;
@@ -20,12 +23,17 @@ pub mod live;
 pub mod model;
 pub mod panel;
 pub mod philips;
+pub mod rules;
 pub mod schedule;
 pub mod settings;
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use futures::{StreamExt, future::BoxFuture};
 use teloxide::{
     ApiError, RequestError,
@@ -38,12 +46,14 @@ use teloxide::{
 };
 
 use self::{
+    alerts::{Alert, Alerts},
     command::{Action, Request, USAGE},
     driver::{DriverFactory, DriverPool, PhilipsPurifier, PurifierDriver, PurifierError},
     live::Throttle,
     model::{Capabilities, PurifierChange, PurifierState},
     philips::Reported,
-    schedule::{Schedule, ScheduleCommand},
+    rules::{Engine, RuleCommand},
+    schedule::ScheduleCommand,
     settings::{DeviceConfig, PurifierSettings, RUNTIME_SETTINGS},
 };
 use crate::{
@@ -56,6 +66,7 @@ use crate::{
         schedule::{self as shared, Manage},
     },
     modules::{HandlerResult, Module, ModuleInfo, UpdateHandler},
+    scheduling::TimeOfDay,
     settings::{ModuleSettings, SnapshotExt, actor},
 };
 
@@ -66,6 +77,9 @@ const NOISY_KEYS: &[&str] = &["Runtime", "free_memory", "rssi"];
 
 /// How often the watchers follow configuration changes.
 const WATCHER_TICK: Duration = Duration::from_secs(30);
+
+/// How often a quiet purifier is checked against `unreachable_alert`.
+const SILENCE_CHECK: Duration = Duration::from_secs(60);
 
 /// Telegram's limit for a button's answer.
 const MAX_TOAST_CHARS: usize = 200;
@@ -261,6 +275,8 @@ impl Purifiers {
             Action::Schedule(command) => {
                 return self.manage_schedule(origin, &settings, command).await;
             }
+            Action::Rules => return rules_reply(&settings, None),
+            Action::Rule(command) => return self.manage_rule(origin, &settings, command).await,
             action => action,
         };
         let (name, config) = match settings.device(request.purifier.as_deref()) {
@@ -270,9 +286,12 @@ impl Purifiers {
         let driver = self.pool.get(name, config).await;
 
         let reply = match action {
-            Action::Help | Action::List | Action::Schedules | Action::Schedule(_) => {
-                unreachable!("answered above")
-            }
+            Action::Help
+            | Action::List
+            | Action::Schedules
+            | Action::Schedule(_)
+            | Action::Rules
+            | Action::Rule(_) => unreachable!("answered above"),
             Action::Panel | Action::Status => {
                 panel(name, driver.as_ref(), driver.state().await).await
             }
@@ -319,38 +338,28 @@ impl Purifiers {
         settings: &PurifierSettings,
         command: ScheduleCommand,
     ) -> Reply {
-        let store = &origin.ctx.settings;
-        let key = |name: &str| format!("modules.{ID}.schedules.{name}");
-        let set = |name: &str, schedule: &Schedule| {
-            let key = key(name);
-            let value = serde_json::to_value(schedule).expect("schedules serialize");
-            let actor = actor(origin.user);
-            async move { store.set(&key, value, actor).await }
-        };
-
+        const SECTION: &str = "schedules";
         let done = match command {
-            ScheduleCommand::Add { name, schedule } => match set(&name, &schedule).await {
-                Ok(_) => format!("✅ Added {name}"),
-                Err(error) => return Reply::error(error.to_string()),
-            },
+            ScheduleCommand::Add { name, schedule } => {
+                match store_entry(origin, SECTION, &name, &schedule).await {
+                    Ok(()) => format!("✅ Added {name}"),
+                    Err(error) => return Reply::error(error),
+                }
+            }
             ScheduleCommand::Manage(Manage::Enable { name, enabled }) => {
                 let mut schedule = settings.schedules()[&name].clone();
                 schedule.enabled = enabled;
-                match set(&name, &schedule).await {
-                    Ok(_) if enabled => format!("✅ Resumed {name}"),
-                    Ok(_) => format!("✅ Paused {name}"),
-                    Err(error) => return Reply::error(error.to_string()),
+                match store_entry(origin, SECTION, &name, &schedule).await {
+                    Ok(()) => toggled(&name, enabled),
+                    Err(error) => return Reply::error(error),
                 }
             }
-            ScheduleCommand::Manage(Manage::Remove(name)) => match store.unset(&key(&name)).await {
-                Ok(Some(_)) => format!("✅ Removed {name}"),
-                Ok(None) => {
-                    return Reply::error(format!(
-                        "`{name}` is defined in the config file: remove it there, or pause it"
-                    ));
+            ScheduleCommand::Manage(Manage::Remove(name)) => {
+                match remove_entry(origin, SECTION, &name).await {
+                    Ok(()) => format!("✅ Removed {name}"),
+                    Err(error) => return Reply::error(error),
                 }
-                Err(error) => return Reply::error(error.to_string()),
-            },
+            }
             ScheduleCommand::Manage(Manage::Run(name)) => {
                 match self.run_schedule(origin.bot, settings, &name).await {
                     Ok((purifier, state)) => {
@@ -361,6 +370,36 @@ impl Purifiers {
             }
         };
         schedules_reply(origin.ctx, &current_settings(origin.ctx), Some(&done))
+    }
+
+    async fn manage_rule(
+        &self,
+        origin: &Origin<'_>,
+        settings: &PurifierSettings,
+        command: RuleCommand,
+    ) -> Reply {
+        const SECTION: &str = "rules";
+        let done = match command {
+            RuleCommand::Add { name, rule } => {
+                match store_entry(origin, SECTION, &name, &rule).await {
+                    Ok(()) => format!("✅ Added {name}"),
+                    Err(error) => return Reply::error(error),
+                }
+            }
+            RuleCommand::Enable { name, enabled } => {
+                let mut rule = settings.rules()[&name].clone();
+                rule.enabled = enabled;
+                match store_entry(origin, SECTION, &name, &rule).await {
+                    Ok(()) => toggled(&name, enabled),
+                    Err(error) => return Reply::error(error),
+                }
+            }
+            RuleCommand::Remove(name) => match remove_entry(origin, SECTION, &name).await {
+                Ok(()) => format!("✅ Removed {name}"),
+                Err(error) => return Reply::error(error),
+            },
+        };
+        rules_reply(&current_settings(origin.ctx), Some(&done))
     }
 
     /// Runs one schedule now; returns its purifier and the final state.
@@ -429,7 +468,7 @@ impl Purifiers {
                 );
                 tokio::spawn(async move {
                     if let Err(error) = purifiers.run_schedule(Some(&bot), &settings, &name).await {
-                        report_failure(&bot, &ctx, &name, &error).await;
+                        report_failure(&bot, &ctx, &format!("schedule {name}"), &error).await;
                     }
                 });
             }
@@ -462,6 +501,7 @@ impl Purifiers {
                 let driver = self.pool.get(name, config).await;
                 let task = tokio::spawn(Arc::clone(&self).watch_purifier(
                     bot.clone(),
+                    Arc::clone(&ctx),
                     name.clone(),
                     driver,
                 ));
@@ -473,19 +513,54 @@ impl Purifiers {
         }
     }
 
-    /// Shows what `purifier` pushes on its posted panels, throttled.
+    /// Follows what `purifier` pushes: sends its alerts, runs its rules, and
+    /// shows it on its posted panels (throttled).
     async fn watch_purifier(
         self: Arc<Self>,
         bot: AssistantBot,
+        ctx: Arc<AppContext>,
         purifier: String,
         driver: Arc<dyn PurifierDriver>,
     ) {
         tracing::debug!(purifier, "watching the purifier");
         let mut states = driver.watch();
         let mut throttle = Throttle::default();
+        let mut rules = Engine::default();
+        let mut alerts = Alerts::default();
         let mut capabilities = None;
-        while let Some(state) = states.next().await {
-            if !throttle.should_show(&state, std::time::Instant::now()) {
+        let mut last_report = Instant::now();
+
+        loop {
+            let state = match tokio::time::timeout(SILENCE_CHECK, states.next()).await {
+                Ok(Some(state)) => state,
+                Ok(None) => return,
+                Err(_) => {
+                    let limit = current_settings(&ctx).unreachable_alert();
+                    let silent = whole_minutes(last_report.elapsed());
+                    if let Some(alert) = alerts.on_silence(silent, limit) {
+                        send_alert(&bot, &ctx, &purifier, &alert).await;
+                    }
+                    continue;
+                }
+            };
+            last_report = Instant::now();
+            let settings = current_settings(&ctx);
+
+            for alert in alerts.on_state(&state, settings.filter_alert()) {
+                send_alert(&bot, &ctx, &purifier, &alert).await;
+            }
+            run_rules(
+                &bot,
+                &ctx,
+                &settings,
+                &purifier,
+                driver.as_ref(),
+                &mut rules,
+                &state,
+            )
+            .await;
+
+            if !throttle.should_show(&state, Instant::now()) {
                 continue;
             }
             if capabilities.is_none() {
@@ -496,6 +571,61 @@ impl Purifiers {
             let keyboard = panel::keyboard(&purifier, &state, capabilities.as_ref());
             self.panels.refresh(&bot, &purifier, &text, &keyboard).await;
         }
+    }
+}
+
+/// Feeds `state` to the rules of `purifier`, and applies the ones that fire.
+async fn run_rules(
+    bot: &AssistantBot,
+    ctx: &AppContext,
+    settings: &PurifierSettings,
+    purifier: &str,
+    driver: &dyn PurifierDriver,
+    engine: &mut Engine,
+    state: &PurifierState,
+) {
+    let candidates: Vec<_> = settings
+        .rules()
+        .iter()
+        .filter(|(_, rule)| rule.enabled && rule.purifier(settings) == Some(purifier))
+        .filter_map(|(name, rule)| rule.candidate(name, settings))
+        .collect();
+    let local = Utc::now().with_timezone(&ctx.settings.current().config.timezone());
+    let Some(time) = TimeOfDay::new(local.hour() as u8, local.minute() as u8) else {
+        return;
+    };
+
+    for name in engine.on_state(
+        &candidates,
+        state,
+        Instant::now(),
+        time,
+        settings.manual_hold(),
+    ) {
+        let Ok(change) = settings.rules()[name].change(settings) else {
+            continue;
+        };
+        tracing::info!(rule = name, purifier, "running a purifier rule");
+        if let Err(error) = driver.apply(change).await {
+            report_failure(bot, ctx, &format!("rule {name}"), &error).await;
+        }
+    }
+}
+
+/// `duration`, without its seconds (for messages).
+fn whole_minutes(duration: Duration) -> Duration {
+    Duration::from_secs(duration.as_secs() / 60 * 60)
+}
+
+/// Tells the owner about `alert`.
+async fn send_alert(bot: &AssistantBot, ctx: &AppContext, purifier: &str, alert: &Alert) {
+    tracing::info!(purifier, ?alert, "purifier alert");
+    let owner = ctx.settings.current().config.telegram.owner_id;
+    if let Err(error) = bot
+        .send_message(ChatId::from(owner), escape(&alert.text(purifier)))
+        .await
+    {
+        tracing::warn!(%error, "failed to send a purifier alert");
     }
 }
 
@@ -561,6 +691,79 @@ async fn picker(purifier: &str, driver: &dyn PurifierDriver, action: &Action) ->
     }
 }
 
+/// Stores `value` as `modules.purifier.<section>.<name>`.
+async fn store_entry(
+    origin: &Origin<'_>,
+    section: &str,
+    name: &str,
+    value: &impl serde::Serialize,
+) -> Result<(), String> {
+    let value = serde_json::to_value(value).map_err(|error| error.to_string())?;
+    origin
+        .ctx
+        .settings
+        .set(
+            &format!("modules.{ID}.{section}.{name}"),
+            value,
+            actor(origin.user),
+        )
+        .await
+        .map(drop)
+        .map_err(|error| error.to_string())
+}
+
+/// Removes `modules.purifier.<section>.<name>`, unless it comes from the
+/// config file.
+async fn remove_entry(origin: &Origin<'_>, section: &str, name: &str) -> Result<(), String> {
+    match origin
+        .ctx
+        .settings
+        .unset(&format!("modules.{ID}.{section}.{name}"))
+        .await
+    {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(format!(
+            "`{name}` is defined in the config file: remove it there, or pause it"
+        )),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn toggled(name: &str, enabled: bool) -> String {
+    if enabled {
+        format!("✅ Resumed {name}")
+    } else {
+        format!("✅ Paused {name}")
+    }
+}
+
+/// The rules, under `header` (what was just done) if any.
+fn rules_reply(settings: &PurifierSettings, header: Option<&str>) -> Reply {
+    let list = panel::rules_text(settings);
+    let plain_list = if settings.rules().is_empty() {
+        "No purifier rules yet.".to_string()
+    } else {
+        settings
+            .rules()
+            .iter()
+            .map(|(name, rule)| {
+                let status = if rule.enabled { "▶️" } else { "⏸" };
+                format!("{status} {name} — {}", rule.describe(settings))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    Reply {
+        text: header.map_or(list.clone(), |header| {
+            format!("{}\n\n{list}", escape(header))
+        }),
+        plain: format!("{}\n{plain_list}", header.unwrap_or("Purifier rules:")),
+        keyboard: Some(panel::rules_keyboard(settings)),
+        failed: false,
+        panel_of: None,
+    }
+}
+
 /// The schedules, under `header` (what was just done) if any.
 fn schedules_reply(ctx: &AppContext, settings: &PurifierSettings, header: Option<&str>) -> Reply {
     let now = Utc::now().with_timezone(&ctx.settings.current().config.timezone());
@@ -593,17 +796,17 @@ fn schedules_reply(ctx: &AppContext, settings: &PurifierSettings, header: Option
     }
 }
 
-/// Tells the error logs chat that a schedule failed.
-async fn report_failure(bot: &AssistantBot, ctx: &AppContext, name: &str, error: &PurifierError) {
-    tracing::warn!(schedule = name, %error, "a purifier schedule failed");
+/// Tells the error logs chat that a schedule or a rule failed.
+async fn report_failure(bot: &AssistantBot, ctx: &AppContext, what: &str, error: &PurifierError) {
+    tracing::warn!(what, %error, "purifier automation failed");
     let chat = ctx.settings.current().config.telegram.error_logs_chat_id;
     let text = format!(
-        "📅 Purifier schedule {} failed: {}",
-        escape(name),
+        "🌬 Purifier {} failed: {}",
+        escape(what),
         escape(&error.to_string())
     );
     if let Err(error) = bot.send_message(chat, text).await {
-        tracing::warn!(%error, "failed to report a purifier schedule's failure");
+        tracing::warn!(%error, "failed to report a purifier automation's failure");
     }
 }
 
@@ -902,6 +1105,56 @@ address = "192.168.1.60"
 
         run(&purifiers, &ctx, "schedule night remove").await;
         assert!(current_settings(&ctx).schedules().is_empty());
+    }
+
+    #[tokio::test]
+    async fn rules_are_added_paused_and_removed() {
+        let (ctx, purifiers) = setup(FakeDriver::new()).await;
+
+        let reply = run(
+            &purifiers,
+            &ctx,
+            "rule add boost between 07:00 23:00 when pm25 above 55 for 5m turbo",
+        )
+        .await;
+        assert!(reply.plain.starts_with("✅ Added boost"), "{}", reply.plain);
+        assert!(
+            reply
+                .plain
+                .contains("▶️ boost — pm25 above 55 for 5m → turbo · 07:00-23:00"),
+            "{}",
+            reply.plain
+        );
+
+        run(&purifiers, &ctx, "rule boost pause").await;
+        assert!(!current_settings(&ctx).rules()["boost"].enabled);
+        assert!(
+            run(&purifiers, &ctx, "rules")
+                .await
+                .plain
+                .contains("⏸ boost")
+        );
+
+        let invalid = command::parse(
+            "rule add bad when pm25 above 5 toggle",
+            &current_settings(&ctx),
+        );
+        assert!(invalid.unwrap_err().contains("isn't a change"));
+
+        run(&purifiers, &ctx, "rule boost remove").await;
+        assert!(current_settings(&ctx).rules().is_empty());
+    }
+
+    #[test]
+    fn automation_settings_have_defaults() {
+        let settings = PurifierSettings::default();
+        assert_eq!(settings.manual_hold(), Duration::from_secs(60 * 60));
+        assert_eq!(settings.filter_alert(), 10);
+        assert_eq!(settings.unreachable_alert(), Duration::from_secs(30 * 60));
+        assert_eq!(
+            whole_minutes(Duration::from_secs(31 * 60 + 59)),
+            Duration::from_secs(31 * 60)
+        );
     }
 
     #[tokio::test]

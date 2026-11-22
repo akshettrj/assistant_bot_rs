@@ -135,6 +135,7 @@ pub fn keyboard(
         [
             button("ℹ️ Info", "info"),
             button("📅 Schedules", "schedules"),
+            button("🤖 Rules", "rules"),
         ]
         .into_iter()
         .chain(settings_button(ID))
@@ -184,6 +185,43 @@ pub fn schedules_keyboard(settings: &PurifierSettings) -> InlineKeyboardMarkup {
             },
             button(format!("⚡ Run {name}"), format!("schedule {name} run")),
         ]
+    }))
+}
+
+/// The list of rules.
+pub fn rules_text(settings: &PurifierSettings) -> String {
+    let mut text = format!("🤖 {}", bold("Purifier rules"));
+    if settings.rules().is_empty() {
+        text.push_str(&escape(
+            "\n\nNone yet. Add one with e.g.\n/air rule add boost when pm25 above 55 for 5m \
+             turbo\n/air rule add calm when pm25 below 20 for 15m auto",
+        ));
+        return text;
+    }
+    for (name, rule) in settings.rules() {
+        text.push_str(&format!(
+            "\n\n{} {} — {}",
+            if rule.enabled { "▶️" } else { "⏸" },
+            bold(&escape(name)),
+            escape(&rule.describe(settings)),
+        ));
+    }
+    text.push_str(&escape(&format!(
+        "\n\nA change made by hand pauses the rules for {}.",
+        crate::scheduling::format_duration(settings.manual_hold())
+    )));
+    text
+}
+
+/// Pause/resume buttons for every rule.
+pub fn rules_keyboard(settings: &PurifierSettings) -> InlineKeyboardMarkup {
+    let button = |label: String, words: String| button(NO_PURIFIER, &label, &words);
+    InlineKeyboardMarkup::new(settings.rules().iter().map(|(name, rule)| {
+        vec![if rule.enabled {
+            button(format!("⏸ Pause {name}"), format!("rule {name} pause"))
+        } else {
+            button(format!("▶️ Resume {name}"), format!("rule {name} resume"))
+        }]
     }))
 }
 
@@ -328,18 +366,23 @@ mod tests {
     }
 
     #[test]
-    fn schedule_buttons_are_valid_commands() {
+    fn schedule_and_rule_buttons_are_valid_commands() {
         let settings: PurifierSettings = serde_json::from_value(json!({
             "devices": {"bedroom": {"address": "a"}},
             "schedules": {
                 "a-long-schedule-name": {"at": "23:00", "action": "sleep"},
                 "morning": {"at": "07:30", "action": "auto", "enabled": false},
             },
+            "rules": {
+                "a-long-rule-name-xyz": {"when": "pm25 above 55", "action": "turbo"},
+                "calm": {"when": "pm25 below 20", "action": "auto", "enabled": false},
+            },
         }))
         .unwrap();
-        let data = callbacks(&schedules_keyboard(&settings));
-        assert_eq!(data.len(), 4);
-        for data in data {
+        let schedules = callbacks(&schedules_keyboard(&settings));
+        let rules = callbacks(&rules_keyboard(&settings));
+        assert_eq!((schedules.len(), rules.len()), (4, 2));
+        for data in schedules.into_iter().chain(rules) {
             let (purifier, words) = parse_callback(&data).unwrap();
             assert_eq!(purifier, NO_PURIFIER);
             command::parse(words, &settings).unwrap_or_else(|error| panic!("{data}: {error}"));

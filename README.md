@@ -357,6 +357,30 @@ Schedules run `/air` actions at a time of day, like the lights':
 They're runtime settings (`modules.purifier.schedules.<name>`); a failed run
 is reported to the error logs chat.
 
+Rules act on the air:
+
+```
+/air rule add boost between 07:00 23:00 when pm25 above 55 for 5m turbo
+/air rule add calm when pm25 below 20 for 15m auto
+/air rule add allergy when allergen above 6 medium
+/air rules                          list them, with pause/resume buttons
+/air rule boost pause | resume | remove
+```
+
+- A rule fires once when its condition has held for its `for`, and again only
+  after the condition was false for as long, so a boost/calm pair doesn't
+  flap.
+- `between` limits a rule to a time of day (it may span midnight:
+  `between 23:00 07:00`); to keep the night quiet, give the boost rules a day
+  window.
+- A change of the power or the preset made by hand (on the purifier, in the
+  app, or with `/air`) pauses the rules for `manual_hold` (1 hour).
+- Rules don't turn on a purifier that's off, unless their action is `on`.
+
+Alerts come to you (the owner), once until they clear: a filter at
+`filter_alert` % or less (10), an error code, and a purifier that hasn't
+reported for `unreachable_alert` (30 minutes), then when it's back.
+
 Posted panels follow the purifier, also when it's changed from its buttons or
 the app. The purifier reports about once a second while the air changes, so
 the readings alone refresh a panel at most every 2 minutes; the controls and

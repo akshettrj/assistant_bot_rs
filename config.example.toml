@@ -122,6 +122,14 @@ enabled = false
 [modules.purifier]
 # Runtime. The purifier used when a command names none (optional with one).
 # default = "bedroom"
+# Runtime. How long a change made by hand (on the purifier, in the app or
+# with /air) pauses the rules.
+manual_hold = "1h"
+# Runtime. Alert (you, the owner) when a filter falls to this many percent;
+# 0 turns it off.
+filter_alert = 10
+# Runtime. Alert when a purifier hasn't reported for this long.
+unreachable_alert = "30m"
 
 [modules.purifier.devices.bedroom]
 # A DHCP reservation for the purifier keeps this stable.
@@ -139,6 +147,22 @@ days = "daily"
 action = "sleep"
 # Optional: the purifier; the default one if unset.
 # purifier = "bedroom"
+
+# Runtime. Rules run /air actions when the air calls for them; easiest to
+# manage with `/air rule add|pause|resume|remove` and `/air rules`.
+[modules.purifier.rules.boost]
+# pm25 or allergen, above or below a value.
+when = "pm25 above 55"
+# Optional: how long it must hold first (and be false before firing again).
+for = "5m"
+action = "turbo"
+# Optional: only at these times (may span midnight, e.g. "23:00-07:00").
+between = "07:00-23:00"
+
+[modules.purifier.rules.calm]
+when = "pm25 below 20"
+for = "15m"
+action = "auto"
 
 # Shared trip expenses (/trip, /spent): who paid, who owes, and settling up.
 # Allow it in a group with `telegram.allowed_chats.trips = [<group id>]`.

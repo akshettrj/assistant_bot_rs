@@ -3,6 +3,7 @@
 
 use super::{
     model::{Display, Preset, PurifierChange, Timer},
+    rules::{self, RuleCommand},
     schedule::{self, ScheduleCommand},
     settings::PurifierSettings,
 };
@@ -19,6 +20,10 @@ pub const USAGE: &str = "\
 /air schedules — list, pause and run them
 /air schedule add <name> <HH:MM> [daily|weekdays|mon,wed…] <action>
 /air schedule <name> pause | resume | run | remove
+/air rules — list and pause them
+/air rule add <name> [between <HH:MM> <HH:MM>] when <pm25|allergen> <above|below> <n> [for 5m] \
+                         <action>
+/air rule <name> pause | resume | remove
 
 Start with a purifier's name to pick one, e.g. /air bedroom turbo.";
 
@@ -40,6 +45,8 @@ pub enum Action {
     TimerPicker,
     Schedules,
     Schedule(ScheduleCommand),
+    Rules,
+    Rule(RuleCommand),
 }
 
 /// A parsed `/air` invocation.
@@ -70,6 +77,10 @@ pub fn parse(args: &str, settings: &PurifierSettings) -> Result<Request, String>
         (Some("schedules"), []) => Ok(Action::Schedules),
         (Some("schedule"), words) => {
             schedule::parse_command(words, purifier.as_deref(), settings).map(Action::Schedule)
+        }
+        (Some("rules"), []) => Ok(Action::Rules),
+        (Some("rule"), words) => {
+            rules::parse_command(words, purifier.as_deref(), settings).map(Action::Rule)
         }
         (Some("toggle"), []) => Ok(Action::Toggle),
         (Some("on"), []) => change(PurifierChange {
@@ -135,6 +146,7 @@ fn takes_no_argument(verb: &str) -> bool {
             | "purifiers"
             | "help"
             | "schedules"
+            | "rules"
             | "toggle"
             | "on"
             | "off"
@@ -273,6 +285,7 @@ mod tests {
     fn usage_commands_parse() {
         for line in [
             "schedules",
+            "rules",
             "on",
             "off",
             "toggle",
