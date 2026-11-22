@@ -44,8 +44,9 @@ impl Module for PurifierModule {
     }
 
     fn handler(&self) -> UpdateHandler {
-        // No commands yet: every update goes on to the next modules.
-        dptree::entry()
+        // No commands yet: every update goes on to the next modules. (A
+        // bare `entry()` can't follow the access gate in the chain.)
+        dptree::filter(|| false)
     }
 }
 

@@ -387,7 +387,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         settings::keys::RuntimeSetting,
-        test_support::{config_from_toml, context},
+        test_support::{BASE_CONFIG, config_from_toml, context},
     };
 
     const CONFIG: &str = r#"
@@ -643,6 +643,30 @@ allowed_users = { restricted = [3] }
             .await
             .unwrap();
         assert_eq!(ids(4), Vec::<&str>::new());
+    }
+
+    /// dptree checks a chain's types as it is built, so a module whose
+    /// handler can't follow its access gate panics at startup.
+    #[tokio::test]
+    async fn builtin_modules_build_a_handler() {
+        let ctx = context(BASE_CONFIG, crate::modules::builtin()).await;
+        let _ = ctx.modules.handler();
+    }
+
+    #[tokio::test]
+    async fn modules_without_commands_let_updates_through() {
+        let ctx = context(
+            BASE_CONFIG,
+            vec![Arc::new(crate::modules::purifier::PurifierModule)],
+        )
+        .await;
+        let handler = ctx.modules.handler();
+        assert!(matches!(
+            handler
+                .dispatch(deps![message_update(1), ctx.clone()])
+                .await,
+            ControlFlow::Continue(_)
+        ));
     }
 
     /// End-to-end check of the routing: updates only reach the modules their
