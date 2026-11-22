@@ -214,6 +214,36 @@ impl Scaling {
     }
 }
 
+/// The smallest longest side of a preview: smaller images are enlarged, up
+/// to [`MAX_PREVIEW_ZOOM`] times, so that they can be seen.
+const MIN_PREVIEW_SIDE: u32 = 320;
+const MAX_PREVIEW_ZOOM: f64 = 8.0;
+/// Telegram refuses photos whose sides are more than this many times each
+/// other (`PHOTO_INVALID_DIMENSIONS`).
+const MAX_PHOTO_RATIO: u32 = 20;
+
+/// How much a preview of an image of `size` is scaled: down to `max_side`,
+/// or up to [`MIN_PREVIEW_SIDE`] for small images.
+pub fn preview_scale(size: Size, max_side: u32) -> f64 {
+    let longest = f64::from(size.longest());
+    if longest > f64::from(max_side) {
+        f64::from(max_side) / longest
+    } else if longest < f64::from(MIN_PREVIEW_SIDE) {
+        (f64::from(MIN_PREVIEW_SIDE) / longest).min(MAX_PREVIEW_ZOOM)
+    } else {
+        1.0
+    }
+}
+
+/// The canvas an image of `size` is shown on as a Telegram photo: itself,
+/// widened or heightened if its sides are too far apart.
+pub fn photo_canvas(size: Size) -> Size {
+    Size::new(
+        size.width.max(size.height.div_ceil(MAX_PHOTO_RATIO)),
+        size.height.max(size.width.div_ceil(MAX_PHOTO_RATIO)),
+    )
+}
+
 /// What resizing an image of `size` to `target` does, if anything. Images
 /// aren't enlarged unless `enlarge` (or a percentage over 100) asks.
 pub fn scaling(size: Size, target: Target, enlarge: bool) -> Option<Scaling> {
@@ -305,6 +335,21 @@ mod tests {
             Size::new(6000, 4500)
         );
         assert_eq!(scaling(size, Target::Percent(100), false), None);
+    }
+
+    #[test]
+    fn previews_are_scaled_to_be_seen() {
+        assert_eq!(preview_scale(Size::new(4000, 3000), 1280), 0.32);
+        assert_eq!(preview_scale(Size::new(800, 600), 1280), 1.0);
+        assert_eq!(preview_scale(Size::new(160, 100), 1280), 2.0);
+        assert_eq!(preview_scale(Size::new(10, 10), 1280), 8.0);
+    }
+
+    #[test]
+    fn photos_keep_their_sides_within_20_to_1() {
+        assert_eq!(photo_canvas(Size::new(1280, 720)), Size::new(1280, 720));
+        assert_eq!(photo_canvas(Size::new(1280, 40)), Size::new(1280, 64));
+        assert_eq!(photo_canvas(Size::new(8, 1280)), Size::new(64, 1280));
     }
 
     #[test]

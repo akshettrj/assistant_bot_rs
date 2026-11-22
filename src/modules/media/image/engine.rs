@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     format::ImageFormat,
-    geometry::{Point, Rect, Size, scaling},
+    geometry::{Point, Rect, Size, photo_canvas, preview_scale, scaling},
     recipe::{CropError, Found, Goal, Lookup, Quality, Recipe, Rotation},
     search,
 };
@@ -365,9 +365,9 @@ impl<'a> Renderer<'a> {
         // the drawing's ink is white everywhere.
         let srgb = self.op("colourspace", &image, &["srgb"]).await?;
         let mut shown = self.op("flatten", &srgb, &["--background", "255"]).await?;
-        let scale = (f64::from(max_side) / f64::from(size.width.max(size.height))).min(1.0);
+        let scale = preview_scale(size, max_side);
         let shown_size = size.scaled(scale);
-        if scale < 1.0 {
+        if shown_size != size {
             let ratio = |to: u32, from: u32| format!("{:.12}", f64::from(to) / f64::from(from));
             let args = [
                 ratio(shown_size.width, size.width),
@@ -410,10 +410,26 @@ impl<'a> Renderer<'a> {
             self.vips(args).await?;
         }
 
+        // A very long or thin image is shown on a dark canvas, which
+        // Telegram takes as a photo.
+        let canvas = photo_canvas(shown_size);
+        let framed = if canvas == shown_size {
+            drawn
+        } else {
+            let (x, y) = (
+                (canvas.width - shown_size.width) / 2,
+                (canvas.height - shown_size.height) / 2,
+            );
+            let args = [x, y, canvas.width, canvas.height].map(|value| value.to_string());
+            let mut args = args.to_vec();
+            args.extend(["--extend", "background", "--background", "40"].map(String::from));
+            self.op("embed", &drawn, &args).await?
+        };
+
         let jpeg = self.file("jpg");
         self.vips([
             OsArg::from("jpegsave"),
-            (&drawn).into(),
+            (&framed).into(),
             (&jpeg).into(),
             "--Q".into(),
             "80".into(),
@@ -1087,6 +1103,43 @@ mod with_vips {
             .split_whitespace()
             .map(|value| value.parse::<f64>().unwrap() as u32)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn previews_of_thin_images_are_photos_telegram_takes() {
+        if !available() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        vips(
+            dir.path(),
+            &["black", "thin.png", "2000", "50", "--bands", "3"],
+        );
+        let input = dir.path().join("thin.png");
+
+        let work = tempfile::tempdir().unwrap();
+        let tools = Tools::default();
+        let workshop = Workshop {
+            sandbox: Sandbox {
+                dir: work.path(),
+                timeout: Duration::from_secs(60),
+            },
+            tools: &tools,
+        };
+        let probe = Vips
+            .probe(workshop, &input, ImageFormat::Png)
+            .await
+            .unwrap();
+        let recipe = Recipe::default();
+        let still = Still {
+            input: &input,
+            probe: &probe,
+            recipe: &recipe,
+        };
+        let crop = Rect::new(500, 0, 1000, 50);
+        let preview = Vips.preview(workshop, still, crop, 1280).await.unwrap();
+        // 1280×32 at most 20 to 1: on a 1280×64 canvas.
+        assert_eq!(read_back(&preview).1, Size::new(1280, 64));
     }
 
     #[tokio::test]
