@@ -6,8 +6,10 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::money::Currency;
 use crate::settings::{
+    YES_OR_NO,
     keys::RuntimeSetting,
-    kind::{Choices, FixedChoice, Kind},
+    kind::{Choices, Kind},
+    yes_or_no,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -42,11 +44,6 @@ impl Default for TripsSettings {
         }
     }
 }
-
-const YES_OR_NO: &[FixedChoice] = &[
-    FixedChoice::new("true", "✅ Yes"),
-    FixedChoice::new("false", "❌ No"),
-];
 
 /// A category's label. A nested reference to a kind is not promoted to
 /// `'static`, so it gets its own `const`.
@@ -99,23 +96,6 @@ fn keyword<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>,
         )))
     } else {
         Ok(Some(word))
-    }
-}
-
-/// A boolean, from the config file (`true`) or from the settings panel's
-/// choices (`"true"`).
-fn yes_or_no<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Flag {
-        Bool(bool),
-        Text(String),
-    }
-    match Flag::deserialize(deserializer)? {
-        Flag::Bool(flag) => Ok(flag),
-        Flag::Text(text) => text
-            .parse()
-            .map_err(|_| serde::de::Error::custom(format!("expected true or false, not `{text}`"))),
     }
 }
 

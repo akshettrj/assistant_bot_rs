@@ -141,6 +141,29 @@ pub fn actor(user: Option<UserId>) -> Option<String> {
     user.map(|user| user.0.to_string())
 }
 
+/// The choices of a boolean setting on the settings panel.
+pub const YES_OR_NO: &[FixedChoice] = &[
+    FixedChoice::new("true", "✅ Yes"),
+    FixedChoice::new("false", "❌ No"),
+];
+
+/// A boolean, from the config file (`true`) or from the settings panel's
+/// choices (`"true"`), for `#[serde(deserialize_with = "yes_or_no")]`.
+pub fn yes_or_no<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Flag {
+        Bool(bool),
+        Text(String),
+    }
+    match <Flag as serde::Deserialize>::deserialize(deserializer)? {
+        Flag::Bool(flag) => Ok(flag),
+        Flag::Text(text) => text
+            .parse()
+            .map_err(|_| serde::de::Error::custom(format!("expected true or false, not `{text}`"))),
+    }
+}
+
 const LOG_FILTERS: &[FixedChoice] = &[
     FixedChoice::new("info", "info"),
     FixedChoice::new("debug", "debug"),
