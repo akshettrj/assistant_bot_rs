@@ -1,5 +1,5 @@
 //! Live panels: control panels posted recently are kept up to date when their
-//! light changes, whether from Telegram, a schedule or another app.
+//! device changes, whether from Telegram, a schedule or another app.
 
 use std::{
     collections::HashMap,
@@ -15,7 +15,7 @@ use teloxide::{
 
 use crate::bot::AssistantBot;
 
-const MAX_PANELS_PER_LIGHT: usize = 5;
+const MAX_PANELS_PER_DEVICE: usize = 5;
 const PANEL_LIFETIME: Duration = Duration::from_secs(48 * 60 * 60);
 
 struct Panel {
@@ -32,10 +32,10 @@ pub struct Panels {
 }
 
 impl Panels {
-    /// Keeps the panel `message` of `light` up to date from now on.
-    pub fn track(&self, light: &str, chat: ChatId, message: MessageId, text: &str) {
+    /// Keeps the panel `message` of `device` up to date from now on.
+    pub fn track(&self, device: &str, chat: ChatId, message: MessageId, text: &str) {
         let mut panels = self.lock();
-        let panels = panels.entry(light.to_string()).or_default();
+        let panels = panels.entry(device.to_string()).or_default();
         panels.retain(|panel| {
             panel.posted.elapsed() < PANEL_LIFETIME
                 && (panel.chat, panel.message) != (chat, message)
@@ -46,21 +46,21 @@ impl Panels {
             text: text.to_string(),
             posted: Instant::now(),
         });
-        if panels.len() > MAX_PANELS_PER_LIGHT {
+        if panels.len() > MAX_PANELS_PER_DEVICE {
             panels.remove(0);
         }
     }
 
-    /// Shows `text` and `keyboard` on every tracked panel of `light` that
+    /// Shows `text` and `keyboard` on every tracked panel of `device` that
     /// shows something else.
     pub async fn refresh(
         &self,
         bot: &AssistantBot,
-        light: &str,
+        device: &str,
         text: &str,
         keyboard: &InlineKeyboardMarkup,
     ) {
-        for (chat, message) in self.outdated(light, text) {
+        for (chat, message) in self.outdated(device, text) {
             let edit = bot
                 .edit_message_text(chat, message, text)
                 .parse_mode(ParseMode::Html)
@@ -72,16 +72,16 @@ impl Panels {
                     ApiError::MessageToEditNotFound
                     | ApiError::MessageCantBeEdited
                     | ApiError::MessageIdInvalid,
-                )) => self.forget(light, chat, message),
-                Err(error) => tracing::warn!(light, %error, "failed to refresh a panel"),
+                )) => self.forget(device, chat, message),
+                Err(error) => tracing::warn!(device, %error, "failed to refresh a panel"),
             }
         }
     }
 
-    /// The panels of `light` that don't show `text`, now marked as showing it.
-    fn outdated(&self, light: &str, text: &str) -> Vec<(ChatId, MessageId)> {
+    /// The panels of `device` that don't show `text`, now marked as showing it.
+    fn outdated(&self, device: &str, text: &str) -> Vec<(ChatId, MessageId)> {
         let mut panels = self.lock();
-        let Some(panels) = panels.get_mut(light) else {
+        let Some(panels) = panels.get_mut(device) else {
             return Vec::new();
         };
         panels.retain(|panel| panel.posted.elapsed() < PANEL_LIFETIME);
@@ -95,8 +95,8 @@ impl Panels {
             .collect()
     }
 
-    fn forget(&self, light: &str, chat: ChatId, message: MessageId) {
-        if let Some(panels) = self.lock().get_mut(light) {
+    fn forget(&self, device: &str, chat: ChatId, message: MessageId) {
+        if let Some(panels) = self.lock().get_mut(device) {
             panels.retain(|panel| (panel.chat, panel.message) != (chat, message));
         }
     }
@@ -135,7 +135,7 @@ mod tests {
         panels.track("desk", CHAT, MessageId(9), "a");
 
         let outdated = panels.outdated("desk", "b");
-        assert_eq!(outdated.len(), MAX_PANELS_PER_LIGHT);
+        assert_eq!(outdated.len(), MAX_PANELS_PER_DEVICE);
         assert_eq!(outdated.last(), Some(&(CHAT, MessageId(9))));
     }
 

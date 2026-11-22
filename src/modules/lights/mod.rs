@@ -7,7 +7,6 @@
 //! - [`driver`] — the [`LightDriver`] interface and the per-light pool;
 //! - [`tuya`] — the Tuya implementation;
 //! - [`panel`] — the control panel and schedules messages;
-//! - [`live`] — keeping posted panels up to date;
 //! - [`scenes`] — built-in and custom scenes;
 //! - [`schedule`] — schedules and their grammar;
 //! - [`automation`] — the background work: schedules, fades and watchers;
@@ -16,7 +15,6 @@
 pub mod automation;
 pub mod command;
 pub mod driver;
-pub mod live;
 pub mod model;
 pub mod panel;
 pub mod scenes;
@@ -45,7 +43,6 @@ use tokio::task::AbortHandle;
 use self::{
     command::{Action, Request, USAGE},
     driver::{DriverFactory, DriverPool, LightDriver, LightError, LightResult},
-    live::Panels,
     model::{Brightness, LightChange, LightState},
     scenes::SceneCommand,
     schedule::ScheduleCommand,
@@ -56,6 +53,7 @@ use crate::{
     access::AccessPolicy,
     bot::AssistantBot,
     context::AppContext,
+    devices::live::Panels,
     modules::{HandlerResult, Module, ModuleInfo, UpdateHandler},
     prompts::{self, Answer},
     settings::{ModuleSettings, SnapshotExt, actor},

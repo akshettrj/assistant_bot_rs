@@ -7,6 +7,7 @@
 //!   database and editable from Telegram;
 //! - [`bot`]: the Telegram client, update routing and error reporting;
 //! - [`modules`]: the features, gated by [`access`];
+//! - [`devices`]: what the modules controlling LAN devices share;
 //! - [`db`]: persistence (SeaORM entities and repositories).
 
 pub mod access;
@@ -17,6 +18,7 @@ pub mod cli;
 pub mod config;
 pub mod context;
 pub mod db;
+pub mod devices;
 pub mod directory;
 pub mod modules;
 pub mod prompts;

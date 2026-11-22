@@ -12,16 +12,13 @@ use super::{
 };
 use crate::{
     config::Secret,
+    devices::validate_name,
     settings::{
         keys::RuntimeSetting,
         kind::{Choice, Choices, DynamicChoices, Field, FixedChoice, Form, Kind},
     },
 };
 use botconf::View;
-
-/// Telegram limits callback data to 64 bytes, which hold the light and the
-/// preset names.
-const MAX_NAME_LEN: usize = 20;
 
 const PROTOCOL_VERSIONS: &[&str] = &["3.1", "3.2", "3.3", "3.4", "3.5"];
 
@@ -327,22 +324,6 @@ fn validate_scene_name(name: &str, presets: &BTreeMap<String, Preset>) -> Result
         return Err(format!("`{name}` is reserved"));
     }
     Ok(())
-}
-
-fn validate_name(name: &str) -> Result<(), String> {
-    let valid = !name.is_empty()
-        && name.len() <= MAX_NAME_LEN
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
-    if valid {
-        Ok(())
-    } else {
-        Err(format!(
-            "`{name}` is not a valid name: use up to {MAX_NAME_LEN} lowercase letters, digits, \
-             `-` or `_`"
-        ))
-    }
 }
 
 #[cfg(test)]

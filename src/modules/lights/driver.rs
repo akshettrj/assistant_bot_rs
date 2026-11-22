@@ -5,15 +5,13 @@
 //! does not touch the module. [`DriverPool`] keeps one driver per configured
 //! light and rebuilds it when its configuration changes.
 
-use std::{collections::HashMap, sync::Arc};
-
 use futures::{future::BoxFuture, stream::BoxStream};
-use tokio::sync::Mutex;
 
 use super::{
     model::{LightChange, LightState},
     settings::DeviceConfig,
 };
+use crate::devices::pool;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LightError {
@@ -43,46 +41,16 @@ pub trait LightDriver: Send + Sync + 'static {
 }
 
 /// Builds the driver of a configured light.
-pub type DriverFactory = Arc<dyn Fn(&DeviceConfig) -> Arc<dyn LightDriver> + Send + Sync>;
-
-/// A driver along with the configuration it was built from.
-type CachedDriver = (DeviceConfig, Arc<dyn LightDriver>);
+pub type DriverFactory = pool::Factory<DeviceConfig, dyn LightDriver>;
 
 /// One driver per light, created on first use.
-pub struct DriverPool {
-    factory: DriverFactory,
-    drivers: Mutex<HashMap<String, CachedDriver>>,
-}
-
-impl DriverPool {
-    pub fn new(factory: DriverFactory) -> Self {
-        Self {
-            factory,
-            drivers: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// The driver of the light `name`, (re)built if its configuration changed
-    /// since the last call (e.g. after `/config reload`).
-    pub async fn get(&self, name: &str, config: &DeviceConfig) -> Arc<dyn LightDriver> {
-        let mut drivers = self.drivers.lock().await;
-        match drivers.get(name) {
-            Some((cached, driver)) if cached == config => Arc::clone(driver),
-            _ => {
-                tracing::debug!(light = name, "creating the light's driver");
-                let driver = (self.factory)(config);
-                drivers.insert(name.to_string(), (config.clone(), Arc::clone(&driver)));
-                driver
-            }
-        }
-    }
-}
+pub type DriverPool = pool::DriverPool<DeviceConfig, dyn LightDriver>;
 
 #[cfg(test)]
 pub(crate) mod fake {
     //! An in-memory light, for tests.
 
-    use std::sync::Mutex as StdMutex;
+    use std::sync::{Arc, Mutex as StdMutex};
 
     use super::*;
     use crate::modules::lights::model::Mode;
@@ -188,41 +156,5 @@ pub(crate) mod fake {
             let pushes = tokio_stream_from(self.pushes.subscribe());
             Box::pin(pushes)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use super::{fake::FakeLight, *};
-    use crate::config::Secret;
-
-    fn config(address: &str) -> DeviceConfig {
-        DeviceConfig {
-            id: "id".into(),
-            local_key: Secret::new("key".into()),
-            address: Some(address.into()),
-            version: None,
-            layout: Default::default(),
-        }
-    }
-
-    #[tokio::test]
-    async fn drivers_are_reused_until_their_config_changes() {
-        let built = Arc::new(AtomicUsize::new(0));
-        let counter = Arc::clone(&built);
-        let pool = DriverPool::new(Arc::new(move |_: &DeviceConfig| {
-            counter.fetch_add(1, Ordering::SeqCst);
-            FakeLight::new() as Arc<dyn LightDriver>
-        }));
-
-        pool.get("desk", &config("10.0.0.1")).await;
-        pool.get("desk", &config("10.0.0.1")).await;
-        assert_eq!(built.load(Ordering::SeqCst), 1);
-
-        pool.get("desk", &config("10.0.0.2")).await;
-        pool.get("lamp", &config("10.0.0.2")).await;
-        assert_eq!(built.load(Ordering::SeqCst), 3);
     }
 }
