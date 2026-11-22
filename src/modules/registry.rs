@@ -653,22 +653,6 @@ allowed_users = { restricted = [3] }
         let _ = ctx.modules.handler();
     }
 
-    #[tokio::test]
-    async fn modules_without_commands_let_updates_through() {
-        let ctx = context(
-            BASE_CONFIG,
-            vec![Arc::new(crate::modules::purifier::PurifierModule)],
-        )
-        .await;
-        let handler = ctx.modules.handler();
-        assert!(matches!(
-            handler
-                .dispatch(deps![message_update(1), ctx.clone()])
-                .await,
-            ControlFlow::Continue(_)
-        ));
-    }
-
     /// End-to-end check of the routing: updates only reach the modules their
     /// sender may use, and runtime changes apply to the next update.
     #[tokio::test]

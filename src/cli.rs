@@ -43,22 +43,14 @@ pub enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Look at the air purifiers: `air status [purifier]` prints a
-    /// purifier's state, `air raw [purifier]` the keys it reports, `air watch
-    /// [purifier]` their changes until interrupted (press its buttons to see
-    /// which key each one changes).
-    #[command(subcommand)]
-    Air(AirCommand),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Subcommand)]
-pub enum AirCommand {
-    /// Print a purifier's state.
-    Status { purifier: Option<String> },
-    /// Print the keys a purifier reports.
-    Raw { purifier: Option<String> },
-    /// Print a purifier's changes until interrupted.
-    Watch { purifier: Option<String> },
+    /// Control the air purifiers, with the same syntax as `/air` (e.g. `air
+    /// turbo`, `air timer 2h`, `air status`, `air raw`); `air watch
+    /// [purifier]` prints the keys a purifier reports as they change, until
+    /// interrupted (press its buttons to see which key each one changes).
+    Air {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 #[cfg(test)]
@@ -125,21 +117,14 @@ mod tests {
     }
 
     #[test]
-    fn air_subcommands_name_a_purifier_or_none() {
+    fn air_passes_its_words_through() {
         assert_eq!(
-            parse(&["air", "raw"]).command,
-            Some(Command::Air(AirCommand::Raw { purifier: None }))
+            parse(&["air", "bedroom", "timer", "2h"]).command,
+            Some(Command::Air {
+                args: vec!["bedroom".into(), "timer".into(), "2h".into()]
+            })
         );
-        assert_eq!(
-            parse(&["air", "status"]).command,
-            Some(Command::Air(AirCommand::Status { purifier: None }))
-        );
-        assert_eq!(
-            parse(&["air", "watch", "bedroom"]).command,
-            Some(Command::Air(AirCommand::Watch {
-                purifier: Some("bedroom".into())
-            }))
-        );
+        assert_eq!(parse(&["air"]).command, Some(Command::Air { args: vec![] }));
     }
 
     #[test]

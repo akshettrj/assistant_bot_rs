@@ -102,7 +102,7 @@ pub fn builtin() -> Vec<Arc<dyn Module>> {
     vec![
         Arc::new(general::GeneralModule),
         Arc::new(lights::LightsModule::new()),
-        Arc::new(purifier::PurifierModule),
+        Arc::new(purifier::PurifierModule::new()),
         Arc::new(trips::TripsModule::new()),
         // After trips, which reads images captioned `/ai`.
         Arc::new(media::MediaModule::new()),

@@ -2,10 +2,23 @@
 //! share:
 //! - [`pool`] — one driver per configured device;
 //! - [`live`] — keeping posted control panels up to date;
-//! - [`validate_name`] — the names of devices, presets and schedules.
+//! - [`validate_name`] — the names of devices, presets and schedules;
+//! - [`TaskGuard`] — background work that ends with its owner.
 
 pub mod live;
 pub mod pool;
+
+use tokio::task::AbortHandle;
+
+/// Aborts a task when dropped, so that nothing outlives the module's
+/// background work (or the connection it serves).
+pub struct TaskGuard(pub AbortHandle);
+
+impl Drop for TaskGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
 /// Telegram limits callback data to 64 bytes, which hold a device's name and
 /// the name of a preset or schedule.

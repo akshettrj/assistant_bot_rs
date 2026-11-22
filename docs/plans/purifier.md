@@ -340,20 +340,23 @@ alive). The README notes it in case a stricter firewall drops them.
 
 Each phase ends with a pause for testing on the real purifier.
 
-1. **Shared code**: `src/devices/` out of `lights`, no behaviour change.
-2. **Spike and protocol**: `crypto`, `coap`, `connection`, the CLI's
-   `air watch` and `air raw`. On the AC0950/60, check: whether writing
-   `D0310C` alone selects each preset and what `D0310D` reports in each;
-   the display values (does it dim, does it have auto); the timer values;
-   how long observations last; whether status reads are answered.
-3. **Model and key map**: decode / encode, capabilities, the map adjusted to
+1. ✓ **Shared code**: `src/devices/` out of `lights`, no behaviour change.
+2. ✓ **Spike and protocol**: `crypto`, `coap`, `connection`, the CLI's
+   `air watch` and `air raw`. On the AC0950/60: status reads are answered,
+   the buttons mapped the presets, fan, display and timer (see the key map),
+   and an `air watch` ran for 58 minutes on one connection.
+3. ✓ **Model and key map**: decode / encode, capabilities, the map adjusted to
    what the spike found.
-4. **`/air`**: the grammar, the driver, text replies, `status`, `info`,
-   `raw`; the CLI's `air <words>`.
-5. **Panel**: buttons, menus, live panels with the readings' throttle.
+4. ✓ **`/air`**: the grammar, the driver (a write waits up to 5 s for the
+   report showing it), text replies, `status`, `info`, `raw`; the CLI's
+   `air <words>`. To check on the device: that writing `D0310C` alone
+   selects each preset, and the child lock and beep keys.
+5. ✓ **Panel**: buttons, the display and timer pickers, live panels with the
+   readings' throttle (`live.rs`; the bands are constants for now, a setting
+   with the rules).
 6. **Schedules**.
 7. **Rules and alerts**.
-8. **Docs**: README, `config.example.toml`.
+8. **Docs**: README (done for `/air`), `config.example.toml`.
 
 ## Later
 

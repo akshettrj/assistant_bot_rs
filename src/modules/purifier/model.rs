@@ -180,19 +180,35 @@ pub struct PurifierState {
 impl PurifierState {
     /// A few lines of plain text, for the CLI and replies.
     pub fn describe(&self) -> String {
-        let mut lines = Vec::new();
+        [
+            Some(self.summary()),
+            self.air(),
+            self.filters_text(),
+            self.settings_text(),
+            self.errors_text(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n")
+    }
 
-        let mut power = if self.on { "on" } else { "off" }.to_string();
+    /// Power, preset and fan: `on, auto (fan low)`.
+    pub fn summary(&self) -> String {
+        let mut summary = if self.on { "on" } else { "off" }.to_string();
         if self.on {
             if let Some(preset) = self.preset {
-                power.push_str(&format!(", {}", known(preset, Preset::name)));
+                summary.push_str(&format!(", {}", known(preset, Preset::name)));
             }
             if let Some(fan) = self.fan {
-                power.push_str(&format!(" (fan {})", known(fan, Fan::name)));
+                summary.push_str(&format!(" (fan {})", known(fan, Fan::name)));
             }
         }
-        lines.push(power);
+        summary
+    }
 
+    /// The readings: `PM2.5 57 µg/m³ · allergen index 3`.
+    pub fn air(&self) -> Option<String> {
         let air: Vec<String> = [
             self.pm25.map(|pm25| format!("PM2.5 {pm25} µg/m³")),
             self.allergen_index
@@ -201,27 +217,29 @@ impl PurifierState {
         .into_iter()
         .flatten()
         .collect();
-        if !air.is_empty() {
-            lines.push(air.join(" · "));
-        }
+        (!air.is_empty()).then(|| air.join(" · "))
+    }
 
-        if !self.filters.is_empty() {
-            let filters: Vec<_> = self
-                .filters
-                .iter()
-                .map(|filter| {
-                    format!(
-                        "{} {} % ({} of {} h)",
-                        filter.kind.name(),
-                        filter.percent_left(),
-                        filter.hours_left,
-                        filter.hours_total
-                    )
-                })
-                .collect();
-            lines.push(filters.join(" · "));
-        }
+    /// `pre-filter 93 % (668 of 720 h) · …`.
+    pub fn filters_text(&self) -> Option<String> {
+        let filters: Vec<_> = self
+            .filters
+            .iter()
+            .map(|filter| {
+                format!(
+                    "{} {} % ({} of {} h)",
+                    filter.kind.name(),
+                    filter.percent_left(),
+                    filter.hours_left,
+                    filter.hours_total
+                )
+            })
+            .collect();
+        (!filters.is_empty()).then(|| filters.join(" · "))
+    }
 
+    /// Display, lock, beep and timer.
+    pub fn settings_text(&self) -> Option<String> {
         let mut settings = Vec::new();
         if let Some(display) = self.display {
             settings.push(format!("display {}", known(display, Display::name)));
@@ -242,14 +260,55 @@ impl PurifierState {
             }
             settings.push(text);
         }
-        if !settings.is_empty() {
-            lines.push(settings.join(" · "));
-        }
+        (!settings.is_empty()).then(|| settings.join(" · "))
+    }
 
-        if let Some(errors) = self.errors.filter(|errors| *errors != 0) {
-            lines.push(format!("⚠️ error code {errors:#x}"));
+    pub fn errors_text(&self) -> Option<String> {
+        self.errors
+            .filter(|errors| *errors != 0)
+            .map(|errors| format!("⚠️ error code {errors:#x}"))
+    }
+
+    /// The air quality, from the PM2.5.
+    pub fn air_quality(&self) -> Option<AirQuality> {
+        self.pm25.map(AirQuality::from_pm25)
+    }
+}
+
+/// Bands of PM2.5, in µg/m³ (the upper bounds of the US EPA's 24-hour
+/// categories, rounded).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AirQuality {
+    Good,
+    Fair,
+    Poor,
+    Bad,
+    VeryBad,
+}
+
+impl AirQuality {
+    const UPPER_BOUNDS: [(u32, Self); 4] = [
+        (12, Self::Good),
+        (35, Self::Fair),
+        (55, Self::Poor),
+        (150, Self::Bad),
+    ];
+
+    pub fn from_pm25(pm25: u32) -> Self {
+        Self::UPPER_BOUNDS
+            .iter()
+            .find(|(bound, _)| pm25 <= *bound)
+            .map_or(Self::VeryBad, |(_, quality)| *quality)
+    }
+
+    pub fn emoji(self) -> &'static str {
+        match self {
+            Self::Good => "🟢",
+            Self::Fair => "🟡",
+            Self::Poor => "🟠",
+            Self::Bad => "🔴",
+            Self::VeryBad => "🟣",
         }
-        lines.join("\n")
     }
 }
 
@@ -276,6 +335,25 @@ pub struct PurifierChange {
 impl PurifierChange {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether `state` shows the change made.
+    pub fn is_reflected_in(&self, state: &PurifierState) -> bool {
+        let on = self.on.or(self.preset.map(|_| true));
+        on.is_none_or(|on| state.on == on)
+            && self
+                .preset
+                .is_none_or(|preset| state.preset == Some(Known::Is(preset)))
+            && self
+                .child_lock
+                .is_none_or(|lock| state.child_lock == Some(lock))
+            && self.beep.is_none_or(|beep| state.beep == Some(beep))
+            && self
+                .display
+                .is_none_or(|display| state.display == Some(Known::Is(display)))
+            && self
+                .timer
+                .is_none_or(|timer| state.timer == Some(Known::Is(timer)))
     }
 }
 
@@ -408,6 +486,44 @@ mod tests {
             })
             .is_ok()
         );
+    }
+
+    #[test]
+    fn air_quality_follows_the_pm25() {
+        assert_eq!(AirQuality::from_pm25(0), AirQuality::Good);
+        assert_eq!(AirQuality::from_pm25(12), AirQuality::Good);
+        assert_eq!(AirQuality::from_pm25(13), AirQuality::Fair);
+        assert_eq!(AirQuality::from_pm25(57), AirQuality::Bad);
+        assert_eq!(AirQuality::from_pm25(225), AirQuality::VeryBad);
+    }
+
+    #[test]
+    fn changes_are_seen_in_the_state() {
+        let state = PurifierState {
+            on: true,
+            preset: Some(Known::Is(Preset::Turbo)),
+            display: Some(Known::Is(Display::Dim)),
+            ..Default::default()
+        };
+        let preset = |preset| PurifierChange {
+            preset: Some(preset),
+            ..Default::default()
+        };
+        assert!(preset(Preset::Turbo).is_reflected_in(&state));
+        assert!(!preset(Preset::Sleep).is_reflected_in(&state));
+        assert!(
+            !preset(Preset::Turbo).is_reflected_in(&PurifierState {
+                on: false,
+                ..state.clone()
+            }),
+            "a preset turns it on"
+        );
+        let lock = PurifierChange {
+            child_lock: Some(true),
+            ..Default::default()
+        };
+        assert!(!lock.is_reflected_in(&state), "not reported");
+        assert!(PurifierChange::default().is_reflected_in(&state));
     }
 
     #[test]

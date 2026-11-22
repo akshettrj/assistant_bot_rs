@@ -6,7 +6,6 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
 use teloxide::{prelude::*, utils::html::escape};
-use tokio::task::AbortHandle;
 
 use super::{
     ID, Lights,
@@ -16,7 +15,7 @@ use super::{
     schedule::{self, Schedule},
     settings::{DeviceConfig, LightsSettings},
 };
-use crate::{bot::AssistantBot, context::AppContext, settings::SnapshotExt};
+use crate::{bot::AssistantBot, context::AppContext, devices::TaskGuard, settings::SnapshotExt};
 
 /// How often schedules are checked (and so how late they may run).
 const SCHEDULER_TICK: Duration = Duration::from_secs(15);
@@ -28,16 +27,6 @@ const MAX_FADE_STEPS: u32 = 60;
 /// How far the brightness may drift during a fade before it counts as a
 /// change by someone else.
 const FADE_TOLERANCE: u8 = 3;
-
-/// Aborts a task when dropped, so that nothing outlives the module's
-/// background work.
-struct TaskGuard(AbortHandle);
-
-impl Drop for TaskGuard {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum FadeOutcome {

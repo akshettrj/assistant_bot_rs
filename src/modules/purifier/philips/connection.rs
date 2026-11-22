@@ -17,7 +17,6 @@ use futures::stream::BoxStream;
 use serde_json::{Map, Value, json};
 use tokio::{
     sync::{broadcast, mpsc, oneshot, watch},
-    task::AbortHandle,
     time::{Instant, sleep, sleep_until, timeout, timeout_at},
 };
 
@@ -26,6 +25,7 @@ use super::{
     coap::{Kind, Message, code, option},
     crypto, random_token, random_u32,
 };
+use crate::devices::TaskGuard;
 
 /// The keys the device reports, e.g. `{"D03102": 1, "D03221": 12}`.
 pub type Reported = Map<String, Value>;
@@ -110,15 +110,6 @@ enum Command {
 struct Shared {
     link: watch::Sender<Link>,
     reports: broadcast::Sender<Reported>,
-}
-
-/// Aborts the connection's task when the last handle goes.
-struct TaskGuard(AbortHandle);
-
-impl Drop for TaskGuard {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 /// A handle on a purifier's connection. The connection lives as long as the

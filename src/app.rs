@@ -6,7 +6,7 @@ use anyhow::Context as _;
 
 use crate::{
     bot,
-    cli::{AirCommand, Cli, Command},
+    cli::{Cli, Command},
     config::AssistantConfig,
     context::AppContext,
     db, modules,
@@ -67,28 +67,23 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Command::Air(command) => {
+        Command::Air { args } => {
             let ctx = cli_context(&config, source, registry).await?;
-            match command {
-                AirCommand::Status { purifier } => {
-                    let status = modules::purifier::status_once(&ctx, purifier.as_deref())
-                        .await
-                        .map_err(|error| anyhow::anyhow!(error))?;
-                    println!("{status}");
+
+            // Terminal-only.
+            if args.first().map(String::as_str) == Some("watch") {
+                let purifier = args.get(1).map(String::as_str);
+                return modules::purifier::watch_once(&ctx, purifier)
+                    .await
+                    .map_err(|error| anyhow::anyhow!(error));
+            }
+
+            match modules::purifier::run_once(&ctx, &args.join(" ")).await {
+                Ok(output) => {
+                    println!("{output}");
                     Ok(())
                 }
-                AirCommand::Raw { purifier } => {
-                    let raw = modules::purifier::raw_once(&ctx, purifier.as_deref())
-                        .await
-                        .map_err(|error| anyhow::anyhow!(error))?;
-                    println!("{raw}");
-                    Ok(())
-                }
-                AirCommand::Watch { purifier } => {
-                    modules::purifier::watch_once(&ctx, purifier.as_deref())
-                        .await
-                        .map_err(|error| anyhow::anyhow!(error))
-                }
+                Err(error) => anyhow::bail!("{error}"),
             }
         }
         Command::Light { args } => {

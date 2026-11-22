@@ -195,6 +195,7 @@ settings change.
 | ---------- | ---------------------------------------------------------- | ---------- |
 | `general`  | `/start`, `/help`, `/id`                                   | everyone   |
 | `lights`   | `/light`                                                   | restricted |
+| `purifier` | `/air`                                                     | restricted |
 | `trips`    | `/trip`, `/spent`, `/ai`, `/balance`, `/settle`, `/export` | restricted |
 | `media`    | `/img`                                                     | restricted |
 | `settings` | `/config`                                                  | owner only |
@@ -318,6 +319,53 @@ Schedules run a `/light` action at a time of day, in the configured `timezone`
 The Tuya protocol is handled by [rustuya](https://crates.io/crates/rustuya)
 behind a small driver trait (`modules::lights::driver`), so other kinds of
 lights can be added without touching the commands or the panel.
+
+### Air purifiers
+
+`/air` controls Philips Wi-Fi air purifiers over the LAN with their local
+encrypted CoAP protocol (no cloud at runtime; the Air+ app is only needed to
+put the purifier on the Wi-Fi). It's built and checked on the AC0950 (and
+AC0951); other models need a key map (below). Models that only talk to the
+cloud, such as the AC07xx, can't be supported.
+
+`/air` alone shows a live control panel: the power, the preset and the fan,
+the PM2.5 and allergen index with a colour for the air quality (🟢 🟡 🟠 🔴 🟣),
+the filters, and buttons for power, the presets, the child lock, the display
+and the timer. Every button is also a text command:
+
+```
+/air on | off | toggle
+/air auto | sleep | medium | turbo     a preset also turns it on
+/air lock | unlock
+/air display on | dim | off
+/air beep on | off
+/air timer 2h | off
+/air status | info | raw | list
+/air bedroom turbo                    with several purifiers, name one first
+```
+
+Posted panels follow the purifier, also when it's changed from its buttons or
+the app. The purifier reports about once a second while the air changes, so
+the readings alone refresh a panel at most every 2 minutes; the controls and
+the air quality's colour show at once.
+
+Setup:
+
+1. Put the purifier on the Wi-Fi with the Air+ app, and give it a DHCP
+   reservation in your router.
+2. Add it under `[modules.purifier.devices.<name>]` with its `address` (see
+   `config.example.toml`). The model is detected; `model = "ac0950"` pins it.
+3. Grant access: `/config add telegram.allowed_users.purifier <user id>`.
+
+A purifier serves one local client at a time: while the bot runs, it holds the
+connection, so don't run another local integration (such as Home Assistant's)
+alongside, and stop the bot before `air watch`.
+
+On the command line, `assistant_bot_rs air <words>` takes the same words as
+`/air`; `air raw` prints the keys the purifier reports, and `air watch
+[purifier]` prints them as they change, until interrupted (press its buttons to
+see which key each one changes). That's how a new model is mapped: its keys go
+into a `KeyMap` in `modules::purifier::keymap`, with no other changes.
 
 ### Trips
 
