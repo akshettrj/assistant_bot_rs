@@ -140,7 +140,7 @@ auto_rates = true
 # Image work (/img): convert, compress, crop, resize, rotate and inspect, with
 # libvips (`vips` and `vipsheader`), oxipng for smaller PNGs, and exiftool for
 # metadata. They must be on the PATH (the dev shell provides them), or set
-# below.
+# below (the NixOS module sets them, see `services.assistant-bot.media`).
 # Allow it with `telegram.allowed_users.media = [<user id>]`.
 [modules.media]
 # Runtime. At most this many files are processed at once; the others wait.

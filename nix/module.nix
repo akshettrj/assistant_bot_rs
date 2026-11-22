@@ -100,6 +100,34 @@ in
         broadcast: the lights module finds a bulb without an `address` there.
       '';
     };
+
+    media = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = ''
+          Whether to give the media module (`/img`) its programs, by setting
+          `modules.media.tools` to them, and a cache directory for the files
+          it downloads, /var/cache/${name}. Without the programs, `/img` says
+          which one is missing.
+        '';
+      };
+
+      packages = {
+        vips = lib.mkPackageOption pkgs "vips" { };
+        oxipng = lib.mkPackageOption pkgs "oxipng" {
+          nullable = true;
+          extraDescription = "Without it, PNGs are left as libvips writes them.";
+        };
+        exiftool = lib.mkPackageOption pkgs "exiftool" {
+          nullable = true;
+          extraDescription = ''
+            Without it, `/img info` shows only what libvips knows, and
+            `/img exif` is off.
+          '';
+        };
+      };
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -107,6 +135,20 @@ in
       database.url = lib.mkDefault "sqlite://${stateDir}/assistant_bot.sqlite?mode=rwc";
       ai.claude_path = lib.mkIf (cfg.claudePackage != null) (
         lib.mkDefault (lib.getExe cfg.claudePackage)
+      );
+      modules.media.tools = lib.mkIf cfg.media.enable (
+        let
+          # `getExe'` takes the package's `bin` output: libvips has several.
+          tool =
+            package: program: lib.mkIf (package != null) (lib.mkDefault (lib.getExe' package program));
+          inherit (cfg.media) packages;
+        in
+        {
+          vips = tool packages.vips "vips";
+          vipsheader = tool packages.vips "vipsheader";
+          oxipng = tool packages.oxipng "oxipng";
+          exiftool = tool packages.exiftool "exiftool";
+        }
       );
     };
 
@@ -129,6 +171,9 @@ in
         Group = name;
         StateDirectory = name;
         StateDirectoryMode = "0750";
+        # The media module's downloads, found through CACHE_DIRECTORY.
+        CacheDirectory = lib.mkIf cfg.media.enable name;
+        CacheDirectoryMode = "0750";
         WorkingDirectory = stateDir;
         EnvironmentFile = lib.mkIf (cfg.environmentFile != null) cfg.environmentFile;
         Restart = "on-failure";

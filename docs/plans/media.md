@@ -246,10 +246,11 @@ nix/module.nix      media.enable, media.packages.*
 
 ## Nix
 
-`services.assistant-bot.media.enable` (default on) adds libvips, oxipng and
-exiftool to the service's `path` and sets `CacheDirectory`;
-`media.packages.<tool>` overrides each. The dev shell and `checks.tests` get
-the same tools.
+`services.assistant-bot.media.enable` (default on) sets `modules.media.tools`
+to the programs of libvips, oxipng and exiftool, by their store paths rather
+than the service's `PATH`, and sets `CacheDirectory`; `media.packages.<tool>`
+overrides each, and oxipng and exiftool may be `null`. The dev shell and
+`checks.tests` get the same tools.
 
 ## Phases
 
@@ -278,8 +279,11 @@ Each phase ends with a pause for testing on Telegram.
    OpenStreetMap link) and lists them by group, as an expandable quote or a
    `.txt` past 3800 characters. Without exiftool, info shows what the probe
    knows and says so.
-7. **Nix and docs**: the NixOS options, the dev shell, README,
-   `config.example.toml`.
+7. **Nix and docs** (done): `services.assistant-bot.media.enable` (on by
+   default) sets `modules.media.tools.*` to the packages' programs
+   (`media.packages.{vips,oxipng,exiftool}`, the last two nullable) and adds
+   `CacheDirectory`, which the bot finds through `CACHE_DIRECTORY`; the dev
+   shell and `checks.tests` have the same tools.
 
 ## Later
 

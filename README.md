@@ -40,6 +40,10 @@ services.assistant-bot = {
   # subscription's ASSISTANT_AI__OAUTH_TOKEN instead of an API key.
   # claudePackage = pkgs.claude-code;
   openLightsFirewall = true; # UDP 6666, 6667, 7000 for finding bulbs
+  # /img's programs (libvips, oxipng, exiftool) and its download cache in
+  # /var/cache/assistant-bot are given by default; each package can be
+  # overridden, and oxipng and exiftool left out with null.
+  # media.packages.exiftool = null;
 };
 ```
 
