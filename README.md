@@ -47,6 +47,19 @@ services.assistant-bot = {
 };
 ```
 
+Builds for `aarch64-linux` are cached on
+[propheci.cachix.org](https://propheci.cachix.org) (pushed by
+`.github/workflows/cachix.yml` on every push to `main`). To use them:
+
+```nix
+nix.settings = {
+  extra-substituters = [ "https://propheci.cachix.org" ];
+  extra-trusted-public-keys = [
+    "propheci.cachix.org-1:CwV87KMySX+rhW88NhTx2hRzdNltV497nhXvWswFGDc="
+  ];
+};
+```
+
 `assistant-bot <command>` runs the command line as the service would (e.g.
 `assistant-bot settings list`, `assistant-bot check-config`). To move an
 existing bot over, stop it and copy its SQLite file to
@@ -860,7 +873,9 @@ nix build                  # the release binary, in ./result/bin
 Nix builds use [crane](https://crane.dev), so dependencies are built in their
 own derivation and cached across code changes. CI
 (`.github/workflows/ci.yml`) runs `nix flake check` on every push and pull
-request.
+request. `.github/workflows/cachix.yml` pushes the `aarch64-linux` build to
+the Cachix cache on every push to `main`; it needs the `CACHIX_AUTH_TOKEN`
+repository secret, a token with write access to the cache.
 
 > Nix flakes only see files tracked by git: `git add` new files before
 > `nix build` or `nix flake check`.

@@ -1,0 +1,40 @@
+name: Cachix
+
+# Builds the bot for the systems below and pushes it, with what it was built
+# from (e.g. crane's dependency derivation), to propheci.cachix.org, so that
+# machines using the cache don't build it themselves.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  push:
+    name: push ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # One entry per system to cache, on a runner native to it.
+        include:
+          - system: aarch64-linux
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: cachix/install-nix-action@v32
+
+      # Uses the cache as a substituter, and pushes every path built after it.
+      # Needs the `CACHIX_AUTH_TOKEN` secret: a token with write access to the
+      # cache.
+      - uses: cachix/cachix-action@v17
+        with:
+          name: propheci
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+
+      - run: nix build --print-build-logs --no-link .#packages.${{ matrix.system }}.default
