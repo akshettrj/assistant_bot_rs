@@ -12,8 +12,15 @@
 let
   crate = craneLib.crateNameFromCargoToml { cargoToml = ../Cargo.toml; };
 
-  # Rust sources, TOML files (incl. rustfmt.toml) and Cargo.lock only.
-  src = craneLib.cleanCargoSource ../.;
+  # Rust sources, TOML files (incl. rustfmt.toml), Cargo.lock, and the JSON
+  # test fixtures the tests `include_str!`.
+  src = lib.cleanSourceWith {
+    src = ../.;
+    name = "source";
+    filter =
+      path: type:
+      craneLib.filterCargoSources path type || builtins.match ".*/fixtures/[^/]*\\.json" path != null;
+  };
 
   commonArgs = {
     inherit src;
