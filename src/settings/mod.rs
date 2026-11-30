@@ -689,12 +689,25 @@ mod tests {
         // The settings module can't be turned off.
         assert_eq!(
             choices("modules.disabled"),
-            ["general", "lights", "purifier", "trips", "media"]
+            [
+                "general",
+                "lights",
+                "purifier",
+                "deliveries",
+                "trips",
+                "media"
+            ]
         );
         assert_eq!(
             choices("telegram.allowed_users"),
             [
-                "general", "lights", "purifier", "trips", "media", "settings"
+                "general",
+                "lights",
+                "purifier",
+                "deliveries",
+                "trips",
+                "media",
+                "settings"
             ]
         );
     }
