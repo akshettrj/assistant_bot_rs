@@ -173,8 +173,10 @@ replayed session over HTTP/2 is let through.
 - **Codes seen**: `CONFIRMED` → `IN_KITCHEN_RIDER_NOT_ASSIGNED` →
   `IN_KITCHEN_RIDER_ASSIGNED` (rider marker appears) →
   `IN_KITCHEN_RIDER_ARRIVED` (rider at the *restaurant*: Ready) →
-  `ON_THE_WAY`. Codes after that, and what the poll returns once
-  delivered, are mapped by name and through the order list until captured.
+  `ON_THE_WAY` → at the door the code stays `ON_THE_WAY` but the lines
+  turn to "Arriving soon" / "<rider> is at your location" (Arriving) →
+  `DELIVERED` ("Delivered at <address>", no rider or route; the order
+  list also says delivered). Any other codes are mapped by name.
 - The tracking page is `/<city>/<restaurant>/order/<hashId>`; the share
   link `zoma.to/t/<code>` is taken to carry the same code.
 
@@ -437,11 +439,10 @@ Each phase ends with a pause for testing on a real order.
    exact parser against the fixtures, the cURL login, order discovery
    (`/track blinkit`), the map card and the rider's live location (55
    tests). ✅ for **Zomato** (2026-11-30): the web API captured on a live
-   order up to "on the way", a parser keyed on the state codes, the road
+   order through delivery, a parser keyed on the state codes, the road
    route drawn from its polyline, `/track zomato`, the cURL login; checked
-   live with the bot's own client. Still to do: the codes after "on the
-   way" and the poll once delivered (handled by name and the order list
-   until captured); Bistro's web host; end-to-end runs from the bot.
+   live with the bot's own client. Still to do: Bistro's web host;
+   end-to-end runs from the bot.
 3. **The OTP login flow** (`login.rs` per provider) so logins don't need a
    pasted token; try the Blinkit-family delegation from a Zomato login.
 4. **Events and the rider's live location**; move the posted-cards

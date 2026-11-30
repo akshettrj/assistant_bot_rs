@@ -41,6 +41,17 @@ pub fn track(page: &Value) -> Option<OrderSnapshot> {
         OrderStatus::Unknown => line("subtitle2")
             .as_deref()
             .map_or(OrderStatus::Unknown, OrderStatus::from_keywords),
+        // At the door the code stays ON_THE_WAY; the lines turn to "Arriving
+        // soon" / "Frank is at your location". (Not the title: "ARRIVING IN"
+        // heads every ETA.)
+        OrderStatus::PickedUp
+            if ["subtitle1", "subtitle2"].iter().any(|key| {
+                line(key)
+                    .is_some_and(|text| OrderStatus::from_keywords(&text) == OrderStatus::Arriving)
+            }) =>
+        {
+            OrderStatus::Arriving
+        }
         status => status,
     };
     // "ARRIVING IN" + "11 mins" → "Arriving in 11 mins".
@@ -198,6 +209,8 @@ mod tests {
             "rider_assigned" => include_str!("fixtures/track_rider_assigned.json"),
             "rider_at_restaurant" => include_str!("fixtures/track_rider_at_restaurant.json"),
             "on_the_way" => include_str!("fixtures/track_on_the_way.json"),
+            "at_door" => include_str!("fixtures/track_at_door.json"),
+            "delivered" => include_str!("fixtures/track_delivered.json"),
             "orders" => include_str!("fixtures/orders.json"),
             _ => unreachable!("no fixture {name}"),
         };
@@ -207,16 +220,34 @@ mod tests {
     #[test]
     fn the_lifecycle_maps_onto_statuses() {
         for (name, status, eta, rider) in [
-            ("preparing", OrderStatus::Preparing, 28, false),
-            ("rider_assigned", OrderStatus::Preparing, 18, true),
-            ("rider_at_restaurant", OrderStatus::Ready, 16, true),
-            ("on_the_way", OrderStatus::PickedUp, 11, true),
+            ("preparing", OrderStatus::Preparing, Some(28), false),
+            ("rider_assigned", OrderStatus::Preparing, Some(18), true),
+            ("rider_at_restaurant", OrderStatus::Ready, Some(16), true),
+            ("on_the_way", OrderStatus::PickedUp, Some(11), true),
+            // The code stays ON_THE_WAY at the door; the lines tell.
+            ("at_door", OrderStatus::Arriving, None, true),
+            ("delivered", OrderStatus::Delivered, None, false),
         ] {
             let snapshot = track(&fixture(name)).unwrap_or_else(|| panic!("{name} parses"));
             assert_eq!(snapshot.status, status, "{name}");
-            assert_eq!(snapshot.eta_minutes, Some(eta), "{name}");
+            assert_eq!(snapshot.eta_minutes, eta, "{name}");
             assert_eq!(snapshot.rider.is_some(), rider, "{name}");
         }
+    }
+
+    #[test]
+    fn the_door_and_the_delivery_read_their_lines() {
+        let door = track(&fixture("at_door")).unwrap();
+        assert_eq!(door.eta.as_deref(), Some("Arriving soon"));
+        assert_eq!(door.headline.as_deref(), Some("Frank is at your location"));
+
+        let delivered = track(&fixture("delivered")).unwrap();
+        // No ETA on a delivered order ("Delivered at Home" isn't one).
+        assert!(delivered.eta.is_none());
+        assert_eq!(
+            delivered.subtitle.as_deref(),
+            Some("Your order was delivered by Frank")
+        );
     }
 
     #[test]

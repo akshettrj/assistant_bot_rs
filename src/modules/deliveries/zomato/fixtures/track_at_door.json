@@ -1,0 +1,57 @@
+{
+  "crystalData": {
+    "orderDetails": {
+      "tabId": 1000000001,
+      "status": "ON_THE_WAY",
+      "resName": "Spice Route",
+      "postbackParams": "{\"current_status\":\"ON_THE_WAY\",\"rider_latitude\":28.4002,\"rider_longitude\":77.0003,\"rider_data_timestamp\":1700000000}"
+    },
+    "headerData": {
+      "title": {
+        "text": "ORDER FROM"
+      },
+      "subtitle1": {
+        "text": "Spice Route"
+      }
+    },
+    "orderStatusData": {
+      "title": null,
+      "subtitle1": {
+        "text": "Arriving soon"
+      },
+      "subtitle2": {
+        "text": "Frank is at your location"
+      },
+      "subtitle3": null
+    },
+    "mapData": {
+      "paths": [],
+      "markers": [
+        {
+          "type": "destination",
+          "latitude": 28.4,
+          "longitude": 77
+        },
+        {
+          "type": "source",
+          "latitude": 28.43,
+          "longitude": 77.03
+        },
+        {
+          "type": "rider",
+          "latitude": 28.4002,
+          "longitude": 77.0003
+        }
+      ]
+    },
+    "items": {
+      "RIDER_INFO_ID": [
+        {
+          "title": {
+            "text": "Frank"
+          }
+        }
+      ]
+    }
+  }
+}
