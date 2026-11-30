@@ -67,6 +67,10 @@ pub enum FetchError {
     /// The order is unknown or expired; stop tracking it.
     #[error("the order is no longer available")]
     Gone,
+    /// The provider's bot protection refused the request (not the login);
+    /// retry later, or from elsewhere.
+    #[error("{0}")]
+    Blocked(String),
     /// The provider can't do this (e.g. list orders).
     #[error("{0}")]
     Unsupported(String),
@@ -78,7 +82,7 @@ pub enum FetchError {
 impl FetchError {
     /// Whether polling the same order again might succeed.
     pub fn retryable(&self) -> bool {
-        matches!(self, Self::Network(_) | Self::Other(_))
+        matches!(self, Self::Network(_) | Self::Blocked(_) | Self::Other(_))
     }
 
     /// Whether the owner must log in again before this order can be fetched.

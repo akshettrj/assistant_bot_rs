@@ -76,7 +76,7 @@ hex = "0.4.3"
 humantime = "2.4.0"
 iana-time-zone = "0.1.65"
 md-5 = "0.11.0"
-reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12.28", default-features = false, features = ["http2", "json", "rustls-tls"] }
 rust_decimal = { version = "1.43.0", features = ["macros"] }
 rustuya = "0.3.0"
 sea-orm = { workspace = true }

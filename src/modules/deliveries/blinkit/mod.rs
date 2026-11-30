@@ -13,7 +13,10 @@
 pub mod parse;
 
 use futures::future::BoxFuture;
-use reqwest::{StatusCode, header::SET_COOKIE};
+use reqwest::{
+    StatusCode,
+    header::{CONTENT_TYPE, SET_COOKIE},
+};
 use serde_json::Value;
 use url::Url;
 
@@ -125,7 +128,26 @@ impl BlinkitProvider {
         let refreshed = changed.then_some(refreshed);
 
         match status {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => return Err(self.needs_login()),
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+                // Cloudflare's bot protection answers with an HTML challenge;
+                // the API's own refusals are JSON.
+                let headers = response.headers();
+                let blocked = headers.contains_key("cf-mitigated")
+                    || headers
+                        .get(CONTENT_TYPE)
+                        .and_then(|value| value.to_str().ok())
+                        .is_some_and(|kind| kind.starts_with("text/html"));
+                tracing::warn!(provider = self.id, %status, blocked, path, "a request was refused");
+                return Err(if blocked {
+                    FetchError::Blocked(format!(
+                        "{}'s bot protection refused the request ({status}); this server's IP may \
+                         be blocked",
+                        self.display_name
+                    ))
+                } else {
+                    self.needs_login()
+                });
+            }
             StatusCode::NOT_FOUND | StatusCode::GONE => return Err(FetchError::Gone),
             status if !status.is_success() => {
                 return Err(FetchError::Other(format!(
@@ -286,5 +308,31 @@ mod tests {
     fn a_session_without_a_token_is_refused() {
         let session = WebSession::from_headers([("cookie", "gr_1_accessToken=null")]);
         assert!(provider().account_from_session(session).is_err());
+    }
+}
+
+/// A real login checked against Blinkit with the bot's own client, to tell a
+/// refused login from a blocked client or IP:
+/// `DELIVERIES_LOGIN_CURL=<file> cargo test --lib live_login -- --ignored
+/// --nocapture`.
+#[cfg(test)]
+mod live {
+    use super::*;
+    use crate::modules::deliveries::curl;
+
+    #[tokio::test]
+    #[ignore = "calls Blinkit with a real login"]
+    async fn live_login() {
+        let path = std::env::var("DELIVERIES_LOGIN_CURL").expect("set DELIVERIES_LOGIN_CURL");
+        let command = std::fs::read_to_string(path).expect("the cURL file reads");
+        let request = curl::parse(&command).expect("the cURL parses");
+        let provider = BlinkitProvider::blinkit(&BlinkitConfig::default());
+        let account = provider
+            .account_from_session(request.session)
+            .expect("the session has a login");
+        match provider.discover(&account).await {
+            Ok(found) => println!("ok: {} order(s) in progress", found.value.len()),
+            Err(error) => panic!("refused: {error:?}"),
+        }
     }
 }
