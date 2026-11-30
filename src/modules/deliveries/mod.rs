@@ -302,3 +302,29 @@ mod live {
         }
     }
 }
+
+/// Renders the card's map and caption for a saved Zomato tracking response,
+/// with the real tile server:
+/// `DELIVERIES_MAP_PAGE=<response.json> DELIVERIES_MAP_OUT=<out.png> cargo
+/// test --lib render_sample_map -- --ignored --nocapture`.
+#[cfg(test)]
+mod sample {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "fetches map tiles"]
+    async fn render_sample_map() {
+        let page = std::env::var("DELIVERIES_MAP_PAGE").expect("set DELIVERIES_MAP_PAGE");
+        let out = std::env::var("DELIVERIES_MAP_OUT").expect("set DELIVERIES_MAP_OUT");
+        let page: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(page).expect("the page reads"))
+                .expect("the page parses");
+        let snapshot = zomato::parse::track(&page).expect("a tracking page");
+        let tiles = HttpTiles::new(settings::OSM_TILES);
+        let png = map::render(&tiles, &snapshot)
+            .await
+            .expect("the map renders");
+        std::fs::write(&out, png).expect("the map saves");
+        println!("{}", card::caption("Zomato", &snapshot));
+    }
+}
