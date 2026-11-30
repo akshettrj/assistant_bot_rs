@@ -1,8 +1,8 @@
 //! `[modules.deliveries]`: the providers' settings and the polling, alerting
 //! and map knobs. See `docs/plans/deliveries.md`.
 //!
-//! The providers' app secrets (`auth_key`, `api_key`) and the map's tile
-//! server are config-only (never editable from Telegram, never logged); the
+//! The providers' overrides (Blinkit's `auth_key`, the web hosts) and the
+//! map's tile server are config-only (never editable from Telegram); the
 //! polling durations and the map switch can change at runtime.
 
 use std::time::Duration;
@@ -75,20 +75,9 @@ pub const RUNTIME_SETTINGS: &[RuntimeSetting] = &[
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ZomatoConfig {
-    /// The app's API key (`X-Zomato-API-Key`). Best passed as
-    /// `ASSISTANT_MODULES__DELIVERIES__ZOMATO__API_KEY`.
+    /// The web app's base URL; defaults to `https://www.zomato.com`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<Secret<String>>,
-    /// The app's client id (`X-Zomato-Client-Id`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub client_id: Option<String>,
-    /// The app version to report, e.g. `20.0.7`; the built-in default is used
-    /// when unset.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub app_version: Option<String>,
-    /// The API base, for a proxy; defaults to Zomato's.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_base: Option<String>,
+    pub web_base: Option<String>,
 }
 
 /// `[modules.deliveries.blinkit]` and `[modules.deliveries.bistro]`: the two
@@ -296,7 +285,7 @@ mod tests {
         assert_eq!(loaded.arriving_within_minutes(), 5);
         assert!(loaded.map());
         assert_eq!(loaded.map_tiles(), OSM_TILES);
-        assert!(loaded.zomato().api_key.is_none());
+        assert!(loaded.zomato().web_base.is_none());
     }
 
     #[test]

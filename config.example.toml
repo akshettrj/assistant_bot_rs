@@ -167,13 +167,12 @@ action = "auto"
 # Follow delivery orders (/track) with a live card and map. Fetching uses the
 # apps' own APIs with your login (against their terms; your account's risk), so
 # the module does nothing until you add a login from a private chat with the
-# bot. Blinkit (and Bistro) use the web app's browser session: in a logged-in
-# browser, DevTools → Network → right-click a blinkit.com/v1/… request → Copy
-# as cURL (bash), then send `/deliveries login blinkit curl <paste>` (or attach
-# it as a .txt captioned `/deliveries login blinkit curl`). The stored session
-# is password-equivalent: keep the database private. App secrets below are
-# kept out of the database and the logs; pass them as env vars (e.g.
-# ASSISTANT_MODULES__DELIVERIES__ZOMATO__API_KEY=...).
+# bot. Each provider uses its web app's browser session: in a logged-in
+# browser, DevTools → Network → right-click a request (blinkit.com/v1/…,
+# zomato.com/webroutes/…) → Copy as cURL (bash), then send
+# `/deliveries login <provider> curl <paste>` (or attach it as a .txt captioned
+# `/deliveries login <provider> curl`). The stored session is
+# password-equivalent: keep the database private.
 [modules.deliveries]
 # Runtime. Bounds on how often one order is polled (the app's own interval is
 # clamped to this range).
@@ -193,12 +192,10 @@ map_refresh = "30s"
 # use and an attribution (the card's caption carries it).
 # map_tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
+# All optional: the pasted session carries everything.
 # [modules.deliveries.zomato]
-# api_key = "…"      # the app's X-Zomato-API-Key
-# client_id = "…"    # the app's X-Zomato-Client-Id
-# app_version = "20.0.7"
+# web_base = "https://www.zomato.com"
 
-# Both optional: the pasted session carries everything.
 # [modules.deliveries.blinkit]
 # auth_key = "…"     # overrides the session's auth_key header
 # web_base = "https://blinkit.com"

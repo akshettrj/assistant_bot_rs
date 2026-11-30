@@ -8,9 +8,9 @@
 //! - [`links`] — recognising tracking links;
 //! - [`provider`] — the [`Provider`](provider::Provider) trait and registry;
 //! - [`zomato`], [`blinkit`] — the providers (Blinkit also serves Bistro);
-//! - [`session`], [`curl`] — a browser session, and reading one from a pasted
-//!   "Copy as cURL";
-//! - [`parse`] — best-effort reading of a not-yet-captured provider's JSON;
+//! - [`session`], [`curl`], [`web`] — a browser session, reading one from a
+//!   pasted "Copy as cURL", and calling a web app as that browser;
+//! - [`polyline`] — decoding a provider's encoded road route;
 //! - [`card`], [`map`] — the order card's text, buttons and map image;
 //! - [`poll`] — the poller, posting cards and the rider's live location;
 //! - [`commands`] — `/track` and `/deliveries`;
@@ -27,11 +27,12 @@ pub mod curl;
 pub mod links;
 pub mod map;
 pub mod model;
-pub mod parse;
 mod poll;
+pub mod polyline;
 pub mod provider;
 pub mod session;
 pub mod settings;
+pub mod web;
 pub mod zomato;
 
 use std::sync::{Arc, Mutex};
@@ -254,5 +255,50 @@ impl Module for DeliveriesModule {
                     })
                     .endpoint(commands::handle_button),
             )
+    }
+}
+
+/// A real login checked against its provider with the bot's own client, to
+/// tell a refused login from a blocked client or IP:
+/// `DELIVERIES_PROVIDER=zomato DELIVERIES_LOGIN_CURL=<file> cargo test --lib
+/// live_login -- --ignored --nocapture`. With `DELIVERIES_ORDER=<id>`, it
+/// also fetches that order.
+#[cfg(test)]
+mod live {
+    use super::*;
+    use crate::modules::deliveries::model::OrderRef;
+
+    #[tokio::test]
+    #[ignore = "calls a provider with a real login"]
+    async fn live_login() {
+        let id = std::env::var("DELIVERIES_PROVIDER").unwrap_or_else(|_| links::BLINKIT.into());
+        let path = std::env::var("DELIVERIES_LOGIN_CURL").expect("set DELIVERIES_LOGIN_CURL");
+        let command = std::fs::read_to_string(path).expect("the cURL file reads");
+        let request = curl::parse(&command).expect("the cURL parses");
+        let provider = build_providers(&DeliveriesSettings::default())
+            .get(&id)
+            .expect("a known provider");
+        let account = provider
+            .account_from_session(request.session)
+            .expect("the session has a login");
+        match provider.discover(&account).await {
+            Ok(found) => println!("ok: {} order(s) in progress", found.value.len()),
+            Err(error) => panic!("refused: {error:?}"),
+        }
+        if let Ok(order) = std::env::var("DELIVERIES_ORDER") {
+            let fetched = provider
+                .fetch(&OrderRef::new(id, order), &account)
+                .await
+                .expect("the order fetches");
+            let snapshot = fetched.value;
+            println!(
+                "order: {:?} · {:?} · {:?} · rider={} route={} points",
+                snapshot.status,
+                snapshot.headline,
+                snapshot.eta,
+                snapshot.rider_position().is_some(),
+                snapshot.route.len()
+            );
+        }
     }
 }

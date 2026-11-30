@@ -2,8 +2,8 @@
 //!
 //! Pure and provider-independent, so it is unit-tested without any network.
 //! The shapes come from the apps' deep-link routers (see
-//! `docs/plans/deliveries.md`): Zomato's `zoma.to/t/<code>` carries the order
-//! id directly, while the Blinkit family's short links are resolved by their
+//! `docs/plans/deliveries.md`): Zomato's links carry the order's code
+//! directly, while the Blinkit family's short links are resolved by their
 //! servers, so those arrive here as [`OrderRef::unresolved`].
 
 use url::Url;
@@ -52,9 +52,12 @@ fn segments(url: &Url) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Zomato: `https://zoma.to/t/<code>`, `https://zomato.com/delivery/<code>`,
-/// and the `zomato://t/<code>` / `zomato://delivery/<code>` deep links. The
-/// order id (the "tab id") is the segment after `t` or `delivery`.
+/// Zomato: the web app's tracking page
+/// `https://www.zomato.com/<city>/<restaurant>/order/<code>`, the share link
+/// `https://zoma.to/t/<code>`, `https://zomato.com/delivery/<code>`, and the
+/// `zomato://t/<code>` / `zomato://delivery/<code>` deep links. The code is
+/// the order's `hashId` (the tracking page's, confirmed live; the share
+/// link's has the same shape).
 pub fn parse_zomato(url: &Url) -> Option<OrderRef> {
     let scheme = url.scheme();
     let host = url.host_str().unwrap_or_default();
@@ -70,16 +73,23 @@ pub fn parse_zomato(url: &Url) -> Option<OrderRef> {
     }
 
     if matches!(scheme, "http" | "https") && host_matches(host, ZOMATO_HOSTS) {
-        let mut parts = segments(url).into_iter();
-        return match (parts.next().as_deref(), parts.next()) {
-            (Some("t" | "delivery"), Some(code)) if !code.is_empty() => {
-                Some(OrderRef::new(ZOMATO, code))
-            }
+        let parts = segments(url);
+        let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+        return match parts.as_slice() {
+            ["t" | "delivery", code] if !code.is_empty() => Some(OrderRef::new(ZOMATO, *code)),
+            // The web app's tracking page: /<city>/<restaurant>/order/<code>
+            // (without a code it's the restaurant's menu).
+            [_, _, "order", code] if is_order_code(code) => Some(OrderRef::new(ZOMATO, *code)),
             _ => None,
         };
     }
 
     None
+}
+
+/// A Zomato order code (`hashId`): 8 letters and digits.
+fn is_order_code(code: &str) -> bool {
+    code.len() == 8 && code.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 /// The Blinkit family (Blinkit and Bistro share an app). Their tracking links
@@ -180,6 +190,16 @@ mod tests {
     }
 
     #[test]
+    fn the_zomato_tracking_page_carries_the_order_code() {
+        let order =
+            parse("https://www.zomato.com/ncr/spice-route-sector-1/order/Ab12Cd34").unwrap();
+        assert_eq!(
+            (order.provider.as_str(), order.id.as_str()),
+            (ZOMATO, "Ab12Cd34")
+        );
+    }
+
+    #[test]
     fn blinkit_links_are_recognised_and_left_to_resolve() {
         for link in [
             "https://blinkit.link/abcd",
@@ -241,6 +261,8 @@ mod tests {
     fn non_delivery_links_are_ignored() {
         for link in [
             "https://zomato.com/mumbai/restaurants",
+            "https://www.zomato.com/ncr/spice-route-sector-1/order",
+            "https://www.zomato.com/ncr/spice-route-sector-1/order/not-a-code",
             "https://zoma.to/r/123456",
             "https://zomato.com.evil.test/t/ABC",
             "https://example.com/t/ABC",

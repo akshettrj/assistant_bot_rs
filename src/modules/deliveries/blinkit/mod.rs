@@ -2,9 +2,9 @@
 //! and Bistro are one app on different hosts, so one implementation serves
 //! both, configured twice. See `docs/plans/deliveries.md`.
 //!
-//! The web API sits behind a bot wall, so the bot replays the owner's browser
-//! session: every header from a pasted "Copy as cURL" (cookie, `access_token`,
-//! `auth_key`, device ids), with cookies the server refreshes merged back in.
+//! The web API sits behind Cloudflare, so the bot replays the owner's
+//! browser session ([`WebClient`]): every header from a pasted "Copy as
+//! cURL" (cookie, `access_token`, `auth_key`, device ids).
 //!
 //! - order list: `POST /v1/layout/order_history` → [`parse::active_orders`];
 //! - one order: `POST /v1/layout/crystal_track_order?cart_id=…&order_id=…` →
@@ -13,10 +13,6 @@
 pub mod parse;
 
 use futures::future::BoxFuture;
-use reqwest::{
-    StatusCode,
-    header::{CONTENT_TYPE, SET_COOKIE},
-};
 use serde_json::Value;
 use url::Url;
 
@@ -26,6 +22,7 @@ use super::{
     provider::{Account, FetchError, Fetched, Provider},
     session::WebSession,
     settings::BlinkitConfig,
+    web::WebClient,
 };
 use crate::config::Secret;
 
@@ -44,7 +41,7 @@ pub struct BlinkitProvider {
     web_base: String,
     /// Overrides the session's `auth_key` header, when set.
     auth_key: Option<Secret<String>>,
-    client: reqwest::Client,
+    web: WebClient,
 }
 
 impl BlinkitProvider {
@@ -72,96 +69,34 @@ impl BlinkitProvider {
                 .trim_end_matches('/')
                 .to_string(),
             auth_key: config.auth_key.clone(),
-            client: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(20))
-                .build()
-                .unwrap_or_default(),
+            web: WebClient::new(id, display_name),
         }
     }
 
-    fn needs_login(&self) -> FetchError {
-        FetchError::NeedsLogin(self.id.to_string())
-    }
-
-    /// POSTs `{}` to `path` as the account's browser, returning the JSON and
-    /// the session if the server refreshed its cookies.
+    /// POSTs `{}` to `path` as the account's browser.
     async fn post(
         &self,
         account: &Account,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<Fetched<Value>, FetchError> {
-        let session = account.session.as_ref().ok_or_else(|| self.needs_login())?;
+        let session = account
+            .session
+            .as_ref()
+            .ok_or_else(|| self.web.needs_login())?;
         let mut request = self
-            .client
-            .post(format!("{}{path}", self.web_base))
-            .query(query);
-        // `header` appends, so the ones set below are skipped here.
-        let overridden = |name: &str| {
-            matches!(name, "access_token" | "content-type")
-                || (name == "auth_key" && self.auth_key.is_some())
-        };
-        for (name, value) in session.headers().filter(|(name, _)| !overridden(name)) {
-            request = request.header(name, value);
-        }
-        request = request
+            .web
+            .post(&format!("{}{path}", self.web_base))
+            .query(query)
             .header("access_token", account.access_token.expose())
             .header("content-type", "application/json")
             .body("{}");
+        let mut own = vec!["access_token", "content-type"];
         if let Some(auth_key) = &self.auth_key {
             request = request.header("auth_key", auth_key.expose());
+            own.push("auth_key");
         }
-
-        let response = request
-            .send()
-            .await
-            .map_err(|error| FetchError::Network(error.without_url().to_string()))?;
-        let status = response.status();
-        let mut refreshed = session.clone();
-        let changed = refreshed.merge_set_cookies(
-            response
-                .headers()
-                .get_all(SET_COOKIE)
-                .iter()
-                .filter_map(|value| value.to_str().ok()),
-        );
-        let refreshed = changed.then_some(refreshed);
-
-        match status {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                // Cloudflare's bot protection answers with an HTML challenge;
-                // the API's own refusals are JSON.
-                let headers = response.headers();
-                let blocked = headers.contains_key("cf-mitigated")
-                    || headers
-                        .get(CONTENT_TYPE)
-                        .and_then(|value| value.to_str().ok())
-                        .is_some_and(|kind| kind.starts_with("text/html"));
-                tracing::warn!(provider = self.id, %status, blocked, path, "a request was refused");
-                return Err(if blocked {
-                    FetchError::Blocked(format!(
-                        "{}'s bot protection refused the request ({status}); this server's IP may \
-                         be blocked",
-                        self.display_name
-                    ))
-                } else {
-                    self.needs_login()
-                });
-            }
-            StatusCode::NOT_FOUND | StatusCode::GONE => return Err(FetchError::Gone),
-            status if !status.is_success() => {
-                return Err(FetchError::Other(format!(
-                    "{} returned {status}",
-                    self.display_name
-                )));
-            }
-            _ => {}
-        }
-        let value = response
-            .json::<Value>()
-            .await
-            .map_err(|error| FetchError::Other(format!("unreadable response: {error}")))?;
-        Ok(Fetched::new(value, refreshed))
+        self.web.send_json(request, session, &own).await
     }
 
     async fn discover_inner(
@@ -308,31 +243,5 @@ mod tests {
     fn a_session_without_a_token_is_refused() {
         let session = WebSession::from_headers([("cookie", "gr_1_accessToken=null")]);
         assert!(provider().account_from_session(session).is_err());
-    }
-}
-
-/// A real login checked against Blinkit with the bot's own client, to tell a
-/// refused login from a blocked client or IP:
-/// `DELIVERIES_LOGIN_CURL=<file> cargo test --lib live_login -- --ignored
-/// --nocapture`.
-#[cfg(test)]
-mod live {
-    use super::*;
-    use crate::modules::deliveries::curl;
-
-    #[tokio::test]
-    #[ignore = "calls Blinkit with a real login"]
-    async fn live_login() {
-        let path = std::env::var("DELIVERIES_LOGIN_CURL").expect("set DELIVERIES_LOGIN_CURL");
-        let command = std::fs::read_to_string(path).expect("the cURL file reads");
-        let request = curl::parse(&command).expect("the cURL parses");
-        let provider = BlinkitProvider::blinkit(&BlinkitConfig::default());
-        let account = provider
-            .account_from_session(request.session)
-            .expect("the session has a login");
-        match provider.discover(&account).await {
-            Ok(found) => println!("ok: {} order(s) in progress", found.value.len()),
-            Err(error) => panic!("refused: {error:?}"),
-        }
     }
 }

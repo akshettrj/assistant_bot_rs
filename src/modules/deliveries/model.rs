@@ -236,6 +236,10 @@ pub struct OrderSnapshot {
     /// Where the order comes from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<LatLon>,
+    /// The road route the provider plans (Zomato: store → home), when it
+    /// sends one; the map draws it instead of a straight line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route: Vec<LatLon>,
     /// How many seconds the provider wants before the next poll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poll_after_secs: Option<u64>,
@@ -254,6 +258,7 @@ impl OrderSnapshot {
             rider: None,
             home: None,
             store: None,
+            route: Vec::new(),
             poll_after_secs: None,
         }
     }

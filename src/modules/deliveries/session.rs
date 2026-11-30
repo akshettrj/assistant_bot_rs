@@ -10,11 +10,13 @@ use std::{collections::BTreeMap, fmt};
 
 use serde::{Deserialize, Serialize};
 
-/// Headers never replayed: the client sets them itself, and `accept-encoding`
+/// Headers never replayed: the client sets them itself (`content-type` with
+/// the body the bot sends, not the copied request's), and `accept-encoding`
 /// would ask for a compression our client doesn't decode.
 const SKIPPED: &[&str] = &[
     "host",
     "content-length",
+    "content-type",
     "accept-encoding",
     "connection",
     "transfer-encoding",
@@ -77,7 +79,8 @@ impl WebSession {
     }
 
     /// Merges `Set-Cookie` header values into the cookie header; returns
-    /// whether anything changed. An emptied cookie is removed.
+    /// whether anything changed. An emptied or expired (`Max-Age=0`) cookie
+    /// is removed.
     pub fn merge_set_cookies<'a>(
         &mut self,
         set_cookies: impl IntoIterator<Item = &'a str>,
@@ -92,7 +95,8 @@ impl WebSession {
             .unwrap_or_default();
         let mut changed = false;
         for set_cookie in set_cookies {
-            let pair = set_cookie.split(';').next().unwrap_or_default();
+            let mut parts = set_cookie.split(';');
+            let pair = parts.next().unwrap_or_default();
             let Some((name, value)) = pair.split_once('=') else {
                 continue;
             };
@@ -100,8 +104,14 @@ impl WebSession {
             if name.is_empty() {
                 continue;
             }
+            let expired = parts.any(|attribute| {
+                attribute.trim().split_once('=').is_some_and(|(key, age)| {
+                    key.trim().eq_ignore_ascii_case("max-age")
+                        && age.trim().parse::<i64>().is_ok_and(|age| age <= 0)
+                })
+            });
             let existing = cookies.iter().position(|(key, _)| key == name);
-            match (existing, value.is_empty()) {
+            match (existing, value.is_empty() || expired) {
                 (Some(index), true) => {
                     cookies.remove(index);
                     changed = true;
@@ -191,6 +201,10 @@ mod tests {
             session.header("cookie"),
             Some("a=9; token=v2%3A%3Aabc; c=3")
         );
+        // Expired with a placeholder value, as servers send to delete one.
+        assert!(session.merge_set_cookies(["c=deleted; Max-Age=0; path=/"]));
+        assert!(!session.merge_set_cookies(["gone=deleted; Max-Age=0"]));
+        assert_eq!(session.header("cookie"), Some("a=9; token=v2%3A%3Aabc"));
     }
 
     #[test]

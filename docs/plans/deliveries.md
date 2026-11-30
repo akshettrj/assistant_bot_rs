@@ -146,6 +146,38 @@ Whether a shared link can be fetched with *any* account, or only by the
 person who ordered, is the first thing to check: the app opens shared
 links for logged-in recipients, so any account is expected to work.
 
+### The web app (what's built)
+
+As for Blinkit, the mobile API's secrets can't be had, so the provider uses
+**zomato.com with the owner's browser session**, captured on a live order
+(scrubbed fixtures in `zomato/fixtures/`). The site is behind Akamai, but a
+replayed session over HTTP/2 is let through.
+
+- **Login**: `/deliveries login zomato curl <Copy as cURL>` of any
+  `zomato.com/webroutes/…` request. `zat` is the login cookie; the CSRF
+  cookie `csrf` is sent back as `x-zomato-csrft`.
+- **Orders**: `GET /webroutes/user/orders?page=1` →
+  `entities.ORDER.<orderId> {hashId, deliveryDetails {deliveryStatus,
+  deliveryLabel, deliveryMessage}, summarySection.crystalPageUrl}`.
+  `deliveryStatus` 1 not placed, 2 confirmed, 3 en route, 4 delivered;
+  `crystalPageUrl` is set only while the order is live. `/track zomato`
+  follows the live ones; a finished order's outcome is read here.
+- **One order**: `POST /webroutes/postOrder/pollCrystalData`, form
+  `hashIds=<hashId>` (the page also sends the previous `postbackParams`;
+  not needed) → `crystalData`: `orderDetails.status` (the state code),
+  `orderStatusData` (title "ARRIVING IN", subtitle1 "11 mins", subtitle2
+  the status line, subtitle3 a note), `mapData.markers` (`destination`,
+  `source`, `rider`) and `mapData.paths[].polyline` (the road, encoded),
+  `items.RIDER_INFO_ID[0].title` (the rider's name). The web page shows no
+  map ("download the app") but the data has it all.
+- **Codes seen**: `CONFIRMED` → `IN_KITCHEN_RIDER_NOT_ASSIGNED` →
+  `IN_KITCHEN_RIDER_ASSIGNED` (rider marker appears) →
+  `IN_KITCHEN_RIDER_ARRIVED` (rider at the *restaurant*: Ready) →
+  `ON_THE_WAY`. Codes after that, and what the poll returns once
+  delivered, are mapped by name and through the order list until captured.
+- The tracking page is `/<city>/<restaurant>/order/<hashId>`; the share
+  link `zoma.to/t/<code>` is taken to carry the same code.
+
 ## Blinkit and Bistro
 
 Read from Blinkit 18.43.0 (`com.grofers.customerapp`) and Bistro 2.55.0
@@ -316,9 +348,7 @@ Two tables (one migration):
 | `map`                     | true      | yes     | the card is a map photo when positions exist |
 | `map_refresh`             | 30 s      | yes     | redraw the map at most this often            |
 | `map_tiles`               | OSM       | no      | the `{z}/{x}/{y}` tile URL                   |
-| `zomato.api_key`          |           | no      | the app's API key (a secret)                 |
-| `zomato.client_id`        |           | no      | the app's client id                          |
-| `zomato.app_version`      | 20.0.7    | no      | and its version code, for the headers        |
+| `zomato.web_base`         | zomato.com | no     | the web app (a proxy)                        |
 | `blinkit.auth_key`        |           | no      | overrides the session's web `auth_key`       |
 | `blinkit.web_base`        | blinkit.com | no    | the web app (a proxy)                        |
 | `bistro.*`                |           | no      | as Blinkit's                                 |
@@ -335,13 +365,16 @@ src/modules/deliveries/
   provider.rs         Provider (fetch, discover, account_from_session), Fetched
   session.rs          WebSession: replayed headers, Set-Cookie merge               pure
   curl.rs             "Copy as cURL" → WebSession                                   pure
+  web.rs              WebClient: a request as the browser, refusals told apart
+  polyline.rs         Google's encoded polyline → points                            pure
   card.rs             the card's text, caption and buttons                          pure
   map.rs              Viewport (pure), TileSource + HttpTiles, render → PNG
   poll.rs             the poller, posting/editing cards, live location
   commands.rs         /track, /deliveries, links in messages, buttons
-  parse.rs            best-effort widget walk (Zomato, until captured)
   settings.rs         DeliveriesSettings, RUNTIME_SETTINGS
-  zomato/mod.rs       ZomatoProvider (mobile API, best effort)
+  zomato/mod.rs       ZomatoProvider (web API)
+  zomato/parse.rs     user/orders and pollCrystalData → refs, snapshot             pure
+  zomato/fixtures/    scrubbed responses from a live order
   blinkit/mod.rs      BlinkitProvider (web API), configured for Blinkit and Bistro
   blinkit/parse.rs    order_history and crystal_track_order → refs, snapshot       pure
   blinkit/fixtures/   scrubbed responses from a live order
@@ -349,7 +382,8 @@ src/db/repositories/deliveries.rs, migration/src/m20261130_000001_create_deliver
 ```
 
 The map is a 640×400 PNG of OpenStreetMap tiles with the store (orange),
-the rider (green), home (blue) and the route between them, drawn with
+the rider (green), home (blue) and the route between them (the road, when
+the provider sends one as a polyline, as Zomato does), drawn with
 `tiny-skia`; the card becomes a photo once positions are known, its
 caption carries the attribution, and it's redrawn when the rounded
 positions change (at most every `map_refresh`). 📍 shares the rider as a
@@ -402,9 +436,12 @@ Each phase ends with a pause for testing on a real order.
    **Blinkit** (2026-11-30): the web API captured over a whole order, an
    exact parser against the fixtures, the cURL login, order discovery
    (`/track blinkit`), the map card and the rider's live location (55
-   tests). Still to do on a live order: run it end to end from the bot;
-   Bistro's web host; **Zomato** (capture its web "My Orders" the same way,
-   then an exact parser).
+   tests). ✅ for **Zomato** (2026-11-30): the web API captured on a live
+   order up to "on the way", a parser keyed on the state codes, the road
+   route drawn from its polyline, `/track zomato`, the cURL login; checked
+   live with the bot's own client. Still to do: the codes after "on the
+   way" and the poll once delivered (handled by name and the order list
+   until captured); Bistro's web host; end-to-end runs from the bot.
 3. **The OTP login flow** (`login.rs` per provider) so logins don't need a
    pasted token; try the Blinkit-family delegation from a Zomato login.
 4. **Events and the rider's live location**; move the posted-cards

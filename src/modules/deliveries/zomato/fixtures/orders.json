@@ -1,0 +1,48 @@
+{
+  "entities": {
+    "ORDER": {
+      "1000000003": {
+        "orderId": 1000000003,
+        "hashId": "Qq11Ww22",
+        "status": 1,
+        "paymentStatus": 0,
+        "deliveryDetails": {
+          "deliveryStatus": 1,
+          "deliveryLabel": "Payment Incomplete",
+          "deliveryMessage": "Your order was not placed since payment was not completed."
+        },
+        "resInfo": { "name": "Corner Cafe" },
+        "summarySection": { "title": "View Details", "crystalPageUrl": "" }
+      },
+      "1000000001": {
+        "orderId": 1000000001,
+        "hashId": "Ab12Cd34",
+        "status": 2,
+        "paymentStatus": 1,
+        "deliveryDetails": {
+          "deliveryStatus": 3,
+          "deliveryLabel": "En route",
+          "deliveryMessage": "Your order is on the way."
+        },
+        "resInfo": { "name": "Spice Route" },
+        "summarySection": {
+          "title": "View Details",
+          "crystalPageUrl": "/ncr/spice-route-sector-1-gurgaon/order/Ab12Cd34"
+        }
+      },
+      "1000000002": {
+        "orderId": 1000000002,
+        "hashId": "Zz98Yy76",
+        "status": 6,
+        "paymentStatus": 1,
+        "deliveryDetails": {
+          "deliveryStatus": 4,
+          "deliveryLabel": "Delivered",
+          "deliveryMessage": "This order was delivered successfully. Hope you enjoyed your meal!"
+        },
+        "resInfo": { "name": "Corner Cafe" },
+        "summarySection": { "title": "View Details", "crystalPageUrl": "" }
+      }
+    }
+  }
+}

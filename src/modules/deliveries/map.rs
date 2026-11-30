@@ -246,7 +246,13 @@ pub enum MapError {
 /// The map of `snapshot` as a PNG.
 pub async fn render(tiles: &dyn TileSource, snapshot: &OrderSnapshot) -> Result<Vec<u8>, MapError> {
     let pins = pins(snapshot);
-    let points: Vec<LatLon> = pins.iter().map(|(at, _)| *at).collect();
+    // The view fits the route as well as the pins, so a road that bends
+    // outside them stays on the map.
+    let points: Vec<LatLon> = pins
+        .iter()
+        .map(|(at, _)| *at)
+        .chain(snapshot.route.iter().copied())
+        .collect();
     let view = Viewport::fit(&points).ok_or(MapError::Empty)?;
 
     let mut image =
@@ -284,13 +290,18 @@ pub async fn render(tiles: &dyn TileSource, snapshot: &OrderSnapshot) -> Result<
         .map_err(|error| MapError::Draw(error.to_string()))
 }
 
-/// A line store → rider → home, through the points that are known.
+/// The provider's road route when it sends one, otherwise a straight line
+/// store → rider → home through the points that are known.
 fn draw_route(image: &mut Pixmap, view: &Viewport, snapshot: &OrderSnapshot) {
-    let stops: Vec<(f32, f32)> = [snapshot.store, snapshot.rider_position(), snapshot.home]
-        .into_iter()
-        .flatten()
-        .map(|at| view.pixel(at))
-        .collect();
+    let route: Vec<LatLon> = if snapshot.route.len() >= 2 {
+        snapshot.route.clone()
+    } else {
+        [snapshot.store, snapshot.rider_position(), snapshot.home]
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let stops: Vec<(f32, f32)> = route.into_iter().map(|at| view.pixel(at)).collect();
     if stops.len() < 2 {
         return;
     }
@@ -422,6 +433,26 @@ mod tests {
         );
         // A corner, away from the pins, shows the tile.
         assert_eq!(rgb(&image, (2.0, 2.0)), TILE_RGB);
+    }
+
+    #[tokio::test]
+    async fn a_route_is_drawn_and_kept_in_view() {
+        let tiles = FakeTiles::default();
+        let mut snapshot = OrderSnapshot::new(OrderStatus::PickedUp);
+        snapshot.store = LatLon::new(28.45, 77.08);
+        snapshot.home = LatLon::new(28.47, 77.09);
+        // A road that bends well east of both pins.
+        let bend = LatLon::new(28.46, 77.12).unwrap();
+        snapshot.route = vec![snapshot.store.unwrap(), bend, snapshot.home.unwrap()];
+
+        let png = render(&tiles, &snapshot).await.unwrap();
+        let image = Pixmap::decode_png(&png).unwrap();
+        let points = [snapshot.store.unwrap(), bend, snapshot.home.unwrap()];
+        let view = Viewport::fit(&points).unwrap();
+        let (x, y) = view.pixel(bend);
+        assert!((0.0..WIDTH as f32).contains(&x) && (0.0..HEIGHT as f32).contains(&y));
+        // The bend is on the drawn line, not left as bare tile.
+        assert_ne!(rgb(&image, (x, y)), TILE_RGB);
     }
 
     #[tokio::test]

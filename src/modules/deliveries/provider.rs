@@ -102,7 +102,7 @@ pub trait Provider: Send + Sync {
     /// How to log in, shown when there's no account.
     fn login_help(&self) -> String {
         format!(
-            "/deliveries login {} token <access-token> [device-id]",
+            "/deliveries login {} curl <a request copied from the logged-in web app as cURL>",
             self.id()
         )
     }

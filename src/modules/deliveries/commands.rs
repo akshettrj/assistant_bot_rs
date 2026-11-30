@@ -32,7 +32,6 @@ const USAGE: &str = "\
 /track stop <n> — stop following order n
 
 /deliveries login <provider> curl <Copy as cURL> — log in with a browser session
-/deliveries login <provider> token <access-token> [device-id]
 /deliveries accounts — which providers are logged in
 /deliveries logout <provider>";
 
@@ -385,9 +384,9 @@ async fn accounts(env: &Env<'_>) -> String {
     lines.join("\n")
 }
 
-/// `login <provider> curl <command>` or `login <provider> token <token>
-/// [device-id]`. Logins are secrets: only taken in a private chat, and the
-/// message carrying one is deleted.
+/// `login <provider> curl <command>`: a browser session pasted as "Copy as
+/// cURL". Logins are secrets: only taken in a private chat, and the message
+/// carrying one is deleted.
 async fn login(env: &Env<'_>, msg: &Message, args: &str) -> String {
     let _ = env.bot.delete_message(msg.chat.id, msg.id).await;
     if !msg.chat.is_private() {
@@ -398,35 +397,19 @@ async fn login(env: &Env<'_>, msg: &Message, args: &str) -> String {
 
     let (provider_id, rest) = split_word(args);
     let Some(provider) = env.providers.get(provider_id) else {
-        return format!("usage: /deliveries login <provider> curl|token …\n\n{USAGE}");
+        return format!("usage: /deliveries login <provider> curl …\n\n{USAGE}");
     };
     let (method, rest) = split_word(rest);
-    let account = match method {
-        "curl" => curl::parse(rest)
-            .map_err(|error| error.to_string())
-            .and_then(|request| provider.account_from_session(request.session)),
-        "token" => token_account(provider.id(), rest),
-        _ => Err(provider.login_help()),
-    };
+    if method != "curl" {
+        return provider.login_help();
+    }
+    let account = curl::parse(rest)
+        .map_err(|error| error.to_string())
+        .and_then(|request| provider.account_from_session(request.session));
     match account {
         Ok(account) => verify_and_store(env, provider.as_ref(), account).await,
         Err(reason) => reason,
     }
-}
-
-fn token_account(provider: &str, args: &str) -> Result<Account, String> {
-    let mut words = args.split_whitespace();
-    let token = words
-        .next()
-        .ok_or("usage: /deliveries login <provider> token <access-token> [device-id]")?;
-    Ok(Account {
-        provider: provider.to_string(),
-        access_token: token.to_string().into(),
-        refresh_token: None,
-        device_uuid: words.next().map_or_else(default_device_id, str::to_string),
-        session: None,
-        expires_at: None,
-    })
 }
 
 /// Checks the login by listing the orders in progress (where the provider
@@ -499,15 +482,6 @@ async fn login_file(env: &Env<'_>, msg: &Message) -> Result<String, String> {
     Ok(format!("{} {text}", args.trim()))
 }
 
-/// A stable-enough install id when the user doesn't supply one.
-fn default_device_id() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    format!("assistant-bot-{nanos:x}")
-}
-
 /// The first word and the (untrimmed) rest, which keeps a pasted command's
 /// line breaks.
 fn split_word(text: &str) -> (&str, &str) {
@@ -537,13 +511,5 @@ mod tests {
             ("curl", " 'x' \\\n -H 'a: 1'")
         );
         assert_eq!(split_word(""), ("", ""));
-    }
-
-    #[test]
-    fn a_token_login_needs_a_token() {
-        assert!(token_account("zomato", "").is_err());
-        let account = token_account("zomato", "abc dev1").unwrap();
-        assert_eq!(account.access_token.expose(), "abc");
-        assert_eq!(account.device_uuid, "dev1");
     }
 }
