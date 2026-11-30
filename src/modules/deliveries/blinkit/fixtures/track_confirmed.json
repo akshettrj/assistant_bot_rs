@@ -1,0 +1,62 @@
+{
+  "is_success": true,
+  "response": {
+    "page_actions": [
+      {
+        "interaction_id": "polling",
+        "type": "repeating_action",
+        "repeating_action": {
+          "duration": 10000,
+          "actions": [
+            {
+              "type": "refresh_page"
+            }
+          ]
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "widget_type": "crystal_map_snippet_v2",
+        "data": {
+          "identity": {
+            "id": "crystal_map_snippet"
+          },
+          "title": {
+            "text": "Order is confirmed"
+          },
+          "subtitle": {
+            "text": "Arriving in \n19 minutes"
+          },
+          "expanded_subtitle": {
+            "text": "Arriving in 19 minutes"
+          },
+          "map_data": {
+            "markers": [
+              {
+                "type": "destination",
+                "latitude": 0.0,
+                "longitude": 0.0
+              },
+              {
+                "type": "source",
+                "latitude": 0.0,
+                "longitude": 0.0
+              }
+            ]
+          }
+        }
+      },
+      {
+        "widget_type": "header_type_4",
+        "data": {
+          "bottom_text": {
+            "text_data": {
+              "text": "Order id - #ORD00000000001"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

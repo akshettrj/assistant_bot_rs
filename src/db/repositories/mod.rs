@@ -5,6 +5,7 @@
 //! both on a plain connection and inside a transaction.
 
 pub mod chats;
+pub mod deliveries;
 pub mod drafts;
 pub mod entries;
 pub mod media_sessions;

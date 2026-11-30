@@ -1,0 +1,15 @@
+{
+  "is_success": true,
+  "response": {
+    "snippets": [
+      {
+        "widget_type": "order_history_container_vr",
+        "tracking": { "common_attributes": { "order_status": "DELIVERED" } }
+      },
+      {
+        "widget_type": "header_type_4",
+        "data": { "title": { "text": "Order arrived in 20 minutes" } }
+      }
+    ]
+  }
+}

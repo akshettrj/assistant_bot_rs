@@ -1,0 +1,24 @@
+{
+  "response": {
+    "snippets": [
+      {
+        "tracking": {
+          "common_attributes": {
+            "order_id": "111",
+            "order_status": "APPROVED",
+            "deeplink": "grofers://track-order?cart_id=222&order_id=111"
+          }
+        }
+      },
+      {
+        "tracking": {
+          "common_attributes": {
+            "order_id": "999",
+            "order_status": "DELIVERED",
+            "deeplink": "grofers://track-order?cart_id=888&order_id=999"
+          }
+        }
+      }
+    ]
+  }
+}

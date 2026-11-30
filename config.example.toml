@@ -164,6 +164,48 @@ when = "pm25 below 20"
 for = "15m"
 action = "auto"
 
+# Follow delivery orders (/track) with a live card and map. Fetching uses the
+# apps' own APIs with your login (against their terms; your account's risk), so
+# the module does nothing until you add a login from a private chat with the
+# bot. Blinkit (and Bistro) use the web app's browser session: in a logged-in
+# browser, DevTools → Network → right-click a blinkit.com/v1/… request → Copy
+# as cURL (bash), then send `/deliveries login blinkit curl <paste>` (or attach
+# it as a .txt captioned `/deliveries login blinkit curl`). The stored session
+# is password-equivalent: keep the database private. App secrets below are
+# kept out of the database and the logs; pass them as env vars (e.g.
+# ASSISTANT_MODULES__DELIVERIES__ZOMATO__API_KEY=...).
+[modules.deliveries]
+# Runtime. Bounds on how often one order is polled (the app's own interval is
+# clamped to this range).
+poll_min = "10s"
+poll_max = "2m"
+# Runtime. Stop following an order that never finishes after this long.
+max_tracking = "4h"
+# Runtime. An order on its way counts as arriving when its ETA drops under
+# this; ETA changes smaller than `eta_slack` are ignored.
+arriving_within = "5m"
+eta_slack = "5m"
+# Runtime. Whether the card shows a map (store, rider, home), and how often at
+# most it's redrawn as the rider moves.
+map = true
+map_refresh = "30s"
+# The map tile server ({z}/{x}/{y} PNGs). OpenStreetMap's is free with light
+# use and an attribution (the card's caption carries it).
+# map_tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+
+# [modules.deliveries.zomato]
+# api_key = "…"      # the app's X-Zomato-API-Key
+# client_id = "…"    # the app's X-Zomato-Client-Id
+# app_version = "20.0.7"
+
+# Both optional: the pasted session carries everything.
+# [modules.deliveries.blinkit]
+# auth_key = "…"     # overrides the session's auth_key header
+# web_base = "https://blinkit.com"
+
+# [modules.deliveries.bistro]
+# web_base = "https://bistro.blinkit.com"   # unverified
+
 # Shared trip expenses (/trip, /spent): who paid, who owes, and settling up.
 # Allow it in a group with `telegram.allowed_chats.trips = [<group id>]`.
 [modules.trips]

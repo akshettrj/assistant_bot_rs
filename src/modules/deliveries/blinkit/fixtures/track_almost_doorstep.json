@@ -1,0 +1,43 @@
+{
+  "is_success": true,
+  "response": {
+    "snippets": [
+      {
+        "widget_type": "crystal_map_snippet_v2",
+        "data": {
+          "identity": {
+            "id": "crystal_map_snippet"
+          },
+          "title": {
+            "text": "Order is on the way"
+          },
+          "subtitle": {
+            "text": "Almost at your doorstep"
+          },
+          "expanded_subtitle": {
+            "text": "Almost at your doorstep"
+          },
+          "map_data": {
+            "markers": [
+              {
+                "type": "destination",
+                "latitude": 28.4669,
+                "longitude": 77.0887
+              },
+              {
+                "type": "source",
+                "latitude": 28.472,
+                "longitude": 77.083
+              },
+              {
+                "type": "rider",
+                "latitude": 28.4679,
+                "longitude": 77.0902
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

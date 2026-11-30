@@ -15,6 +15,7 @@
 //! [`Snapshot::module_settings`](crate::settings::Snapshot::module_settings))
 //! rather than caching it, so that runtime changes are picked up.
 
+pub mod deliveries;
 pub mod general;
 pub mod lights;
 pub mod media;
@@ -103,6 +104,7 @@ pub fn builtin() -> Vec<Arc<dyn Module>> {
         Arc::new(general::GeneralModule),
         Arc::new(lights::LightsModule::new()),
         Arc::new(purifier::PurifierModule::new()),
+        Arc::new(deliveries::DeliveriesModule::new()),
         Arc::new(trips::TripsModule::new()),
         // After trips, which reads images captioned `/ai`.
         Arc::new(media::MediaModule::new()),

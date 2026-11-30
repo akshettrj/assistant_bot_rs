@@ -16,6 +16,7 @@ mod m20261013_000001_create_splitwise;
 mod m20261025_000001_settings_actor_text;
 mod m20261029_000001_create_panel_tokens;
 mod m20261122_000001_create_media_sessions;
+mod m20261130_000001_create_deliveries;
 
 pub struct Migrator;
 
@@ -33,6 +34,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261025_000001_settings_actor_text::Migration),
             Box::new(m20261029_000001_create_panel_tokens::Migration),
             Box::new(m20261122_000001_create_media_sessions::Migration),
+            Box::new(m20261130_000001_create_deliveries::Migration),
         ]
     }
 }

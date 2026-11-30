@@ -6,6 +6,8 @@
 
 pub mod active_trips;
 pub mod chats_info;
+pub mod delivery_accounts;
+pub mod delivery_orders;
 pub mod drafts;
 pub mod entries;
 pub mod entry_history;
